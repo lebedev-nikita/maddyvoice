@@ -10,6 +10,7 @@ import { AppError, attempt, Paths, safeMessage, Settings } from "./core.ts";
 import type { Recording } from "./episode.ts";
 import { PostCard } from "./post-card.ts";
 import type { Post } from "./telegram.ts";
+import { Thermal } from "./thermal.ts";
 
 function allowedMedia(url: string): boolean {
   const parsed = new URL(url);
@@ -117,6 +118,7 @@ export class Media extends Context.Service<
       const config = yield* Settings;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const postCard = yield* PostCard;
+      const thermal = yield* Thermal;
       const backgrounds = yield* listBackgrounds;
       // Collect output through Effect streams so child pipes cannot block each other.
       const execute = Effect.fn("Media.execute")(function* (
@@ -130,6 +132,9 @@ export class Media extends Context.Service<
               () => new AppError({ message: `Cannot start ${binary}; install FFmpeg and FFprobe` }),
             ),
           );
+        // Registered after the spawn, so on exit or interruption the guard stops and lets a
+        // paused process continue before it is killed.
+        yield* thermal.guard(handle.pid);
         const [stdout, stderr, code] = yield* Effect.all(
           [
             handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -420,5 +425,5 @@ export class Media extends Context.Service<
       }, Effect.scoped);
       return Media.of({ render, renderEpisode });
     }),
-  ).pipe(Layer.provide(PostCard.layer));
+  ).pipe(Layer.provide([PostCard.layer, Thermal.layer]));
 }

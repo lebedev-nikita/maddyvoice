@@ -165,6 +165,15 @@ profile in the render workspace and needs no display. The card downloads the
 channel avatar from Telegram and reaction emoji from `cdn.jsdelivr.net`, falling
 back to Telegram's smaller emoji images.
 
+## Thermal guard
+
+The Pi has no cooler. While FFmpeg runs, the worker reads the CPU temperature every
+second, stops FFmpeg with `SIGSTOP` at 70 °C and continues it with `SIGCONT` once
+the CPU cools to 65 °C. The video is unchanged; rendering only takes longer. Pauses
+and resumes appear in the journal. Set `RENDER_PAUSE_CELSIUS` and
+`RENDER_RESUME_CELSIUS` in `/etc/maddyvoice.env` to change the thresholds; the
+firmware itself throttles at 80 °C.
+
 ## Operate
 
 From the Mac:
