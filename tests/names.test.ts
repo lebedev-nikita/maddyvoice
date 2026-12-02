@@ -136,4 +136,11 @@ describe("names dictionary", () => {
     const shipped = decodeNames(JSON.parse(await readFile(Paths.names, "utf8")));
     expect(shipped.length).toBeLessThanOrEqual(900);
   });
+
+  it("spells Blasphemous as Бласфемус, not as the BLAST tournament", async () => {
+    const shipped = decodeNames(JSON.parse(await readFile(Paths.names, "utf8")));
+    expect(
+      autocorrect("добил я Бластфемус, день после Бластфемуса, Blasphemous и Бласт", shipped),
+    ).toBe("добил я Бласфемус, день после Бласфемуса, Бласфемус и BLAST");
+  });
 });
