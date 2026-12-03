@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { Effect } from "effect";
 import { AppError } from "../src/core.ts";
 import {
+  quotePosition,
   reviewedThumbnailQuote,
   thumbnailQuotePrompt,
   thumbnailReviewPrompt,
@@ -156,4 +157,13 @@ it("keeps ordinary words that resemble obscenities", () => {
   const text =
     "Себе небо хлеб ребёнок сабля рубля бляха страхуй хулиган художник хуже сукно сучок мудрый мандарин";
   expect(maskObscenities(text)).toBe(text);
+});
+
+it("finds the voice and the share of its speech before the quote", () => {
+  const voices = ["Привет всем.", "Сегодня  был\nразгрузочный день после Бласфемуса."];
+  expect(quotePosition(voices, "разгрузочный день")).toEqual({ voice: 1, at: 12 / 47 });
+  expect(quotePosition(voices, "Привет")).toEqual({ voice: 0, at: 0 });
+  // Only whole words count, and a quote spanning two voices has no single place.
+  expect(quotePosition(voices, "Сегод")).toBeUndefined();
+  expect(quotePosition(voices, "всем. Сегодня")).toBeUndefined();
 });

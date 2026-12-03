@@ -56,7 +56,7 @@ export function episodeFakes(
     ),
     Layer.succeed(
       ThumbnailQuotes,
-      ThumbnailQuotes.of({ generate: () => Effect.succeed("Большой рассказ") }),
+      ThumbnailQuotes.of({ generate: () => Effect.succeed("из голосового 13") }),
     ),
     Layer.succeed(
       VideoTagGenerator,

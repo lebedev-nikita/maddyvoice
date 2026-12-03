@@ -213,7 +213,16 @@ it("publishes recordings after the cutover as one episode once six hours of sile
     "https://t.me/maddysontg/14",
   ]);
   expect(f.client.published).toEqual(["maddysontg-11-0"]);
-  expect(f.thumbnails.map((item) => [item.messageId, item.scene])).toEqual([[11, 1]]);
+  // The card shows the voice the quote comes from, played up to the quote.
+  expect(f.thumbnails).toEqual([
+    {
+      messageId: 13,
+      audioIndex: 0,
+      publishedAt: feed[1]!.date,
+      scene: 1,
+      played: 8 / 25,
+    },
+  ]);
 });
 
 it("publishes a recording from before the cutover alone and ahead of the episodes", async () => {
