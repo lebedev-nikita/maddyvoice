@@ -12,6 +12,8 @@ tables:
       thumbnail_quote?: TEXT
       tags?: TEXT[]
       generation_version: INTEGER DEFAULT 0
+      thumbnail_voice?: TEXT
+      thumbnail_at?: REAL
       created_at: TEXT
       updated_at: TEXT
   jobs:

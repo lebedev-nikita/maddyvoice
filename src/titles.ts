@@ -11,6 +11,7 @@ import {
   episodeHead,
   episodeMetadata,
   episodeNumber,
+  episodeThumbnailVoice,
   regenerateEpisodes,
 } from "./episode-queue.ts";
 
@@ -218,12 +219,17 @@ const applyThumbnail = Effect.fn("applyThumbnail")(function* (
   if (item.thumbnail_applied_quote === text) return;
   const thumbnails = yield* Thumbnails;
   const { dataDir } = yield* Settings;
+  // An episode's card shows the voice the quote comes from, played up to the quote.
+  const quoted = episodeHead(job) ? yield* episodeThumbnailVoice(job) : undefined;
+  const voice = quoted?.job ?? job;
   const path = yield* thumbnails.render(
     text,
     {
-      messageId: Number(job.message_id),
+      messageId: Number(voice.message_id),
+      audioIndex: Number(voice.audio_index),
       publishedAt: job.published_at,
       scene: episodeHead(job) ? yield* episodeNumber(job) : undefined,
+      played: quoted?.at,
     },
     join(dataDir, "thumbnails", `${job.id}.png`),
   );

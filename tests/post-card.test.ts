@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { cardHtml } from "../src/post-card.ts";
+import { cardHtml, waveformLevels } from "../src/post-card.ts";
 import type { Post } from "../src/telegram.ts";
 
 const post: Post = {
@@ -43,5 +43,12 @@ describe("post card markup", () => {
   it("falls back to the emoji glyph when no image is available", () => {
     const html = cardHtml(post, 0, { avatar: "", reactions: ["", ""] }, "");
     expect(html).toContain('<span class="glyph">❤</span>2.1K');
+  });
+});
+
+describe("waveform levels", () => {
+  it("resamples Telegram's 5-bit levels and lifts short dips", () => {
+    expect(waveformLevels([31, 0, 0, 0, 31, 31], 3)).toEqual([1, 0.6, 1]);
+    expect(waveformLevels([], 2)).toEqual([0, 0]);
   });
 });

@@ -55,7 +55,11 @@ no sooner than six hours after its last voice; until then that voice and every
 later recording wait. The worker renders the episode as one video: every voice
 keeps its own card, caption and photos, and the card marks its place (`3 / 14`).
 Voices without photos share one scene, chosen by the episode's number, so
-consecutive episodes differ; the thumbnail uses the same scene.
+consecutive episodes differ; the thumbnail uses the same scene. Its card shows
+the voice the thumbnail quote comes from, with that voice's Telegram waveform
+played up to the quote, but no less than 5% and no more than 80%; where the quote
+falls is estimated from its place in the transcript. Thumbnails without a known
+place stop at a fixed point per voice between 20% and 80%.
 
 Before uploading, the worker transcribes every voice, writes the title, YouTube
 chapters, thumbnail quote and tags, and keeps all of it in BoxDB. The title names

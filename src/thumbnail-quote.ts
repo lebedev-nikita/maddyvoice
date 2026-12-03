@@ -47,15 +47,33 @@ export function thumbnailReviewPrompt(transcript: string, thumbnailQuote: string
   );
 }
 
+/** The quote as whole words of speech, matched in text whose whitespace is collapsed. */
+function literalQuote(quote: string) {
+  const escaped = quote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+}
+
+/**
+ * Where the quote is said: the first transcript holding it literally and the share of that
+ * transcript's text before it, which stands in for time; undefined when none holds it.
+ */
+export function quotePosition(transcripts: readonly string[], quote: string) {
+  const literal = literalQuote(quote.trim().replace(/\s+/g, " "));
+  for (const [voice, transcript] of transcripts.entries()) {
+    const text = transcript.trim().replace(/\s+/g, " ");
+    const match = literal.exec(text);
+    if (match) return { voice, at: (match.index + match[1]!.length) / text.length };
+  }
+  return undefined;
+}
+
 export function validateThumbnailQuote(value: unknown, transcript: string) {
   const { thumbnailQuote } = Schema.decodeUnknownSync(ThumbnailQuote)(value);
   const quote = thumbnailQuote.trim().replace(/\s+/g, " ");
   const words = quote.match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu) ?? [];
   if (words.length < 1 || words.length > 4 || !/[а-яё]/iu.test(quote))
     throw new Error("Thumbnail quote must contain one to four Russian words");
-  const escaped = quote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const literal = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
-  if (/\[[^\]]*\]/u.test(quote) || !literal.test(transcript.replace(/\s+/g, " ")))
+  if (/\[[^\]]*\]/u.test(quote) || !literalQuote(quote).test(transcript.replace(/\s+/g, " ")))
     throw new Error("Thumbnail quote is not a literal continuous speech excerpt");
   return quote;
 }

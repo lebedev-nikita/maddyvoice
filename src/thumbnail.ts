@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { escapeHtml, openPage } from "./browser.ts";
 import { AppError, attempt, Paths, Settings } from "./core.ts";
 import { listBackgrounds } from "./media.ts";
-import { imageData } from "./post-card.ts";
-import { channelProfile } from "./telegram.ts";
+import { imageData, waveformLevels } from "./post-card.ts";
+import { channelPost, channelProfile } from "./telegram.ts";
 
 // YouTube rejects thumbnails with Russian obscenities. Each pattern captures the root;
 // the offset names the root letter replaced by a star.
@@ -58,12 +58,18 @@ export function thumbnailLines(quote: string) {
   return lines;
 }
 
-/** The recording a thumbnail belongs to: its post picks the video's background. */
-/** `scene` picks the background: an episode's number, otherwise the message id. */
+/**
+ * The voice a thumbnail's card shows: the one at `audioIndex` (0 by default) in the post,
+ * played up to `played`, a share from 0 to 1, or to a point stable per voice when that is
+ * unknown. `publishedAt` dates the card. `scene` picks the background: an episode's number,
+ * otherwise the message id.
+ */
 export type ThumbnailRecording = {
   readonly messageId: number;
+  readonly audioIndex?: number;
   readonly publishedAt: string;
   readonly scene?: number;
+  readonly played?: number;
 };
 
 /** Fields identifying a video and its recording in local thumbnail batch files. */
@@ -80,21 +86,58 @@ const moscowDate = new Intl.DateTimeFormat("ru-RU", {
   year: "numeric",
 });
 
-/** Decorative voice-message bars, stable per post; the first 40% are played. */
-function waveform(messageId: number) {
-  let seed = (messageId % 2147483646) + 1;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  return Array.from({ length: 34 }, (_, index) => {
-    const level = 0.18 + (0.82 * Math.abs(Math.sin(index * 0.37) * 0.6 + random() * 0.55)) / 1.15;
-    const color = index / 34 < 0.4 ? "#40a7e3" : "#c9dbe8";
-    return `<i style="height:${Math.max(5, Math.round(level * 40))}px;background:${color}"></i>`;
-  }).join("");
+// 42 bars of 5 px with 5 px gaps fill the row beside the play button.
+const waveBars = 42;
+
+/** Pseudo-random numbers in [0, 1), the same sequence for the same seed. */
+function seeded(value: number) {
+  let seed = (value % 2147483646) + 1;
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
+/** A number in [0, 1) that changes unpredictably between neighbouring integers. */
+function hashUnit(value: number) {
+  let hash = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/** Decorative levels, stable per post, for a voice whose Telegram waveform is unavailable. */
+function decorativeLevels(messageId: number) {
+  const random = seeded(messageId);
+  return Array.from(
+    { length: waveBars },
+    (_, index) => 0.18 + (0.82 * Math.abs(Math.sin(index * 0.37) * 0.6 + random() * 0.55)) / 1.15,
+  );
+}
+
+/**
+ * The voice's bars as the video's card draws them, from Telegram's waveform, played up to
+ * `played`, kept between 5% and 80% so the card never looks unplayed or finished. Without
+ * `played` the voice stops somewhere between 20% and 80%, the same place on every render.
+ */
+export function thumbnailWave(
+  waveform: readonly number[],
+  recording: Pick<ThumbnailRecording, "messageId" | "audioIndex" | "played">,
+) {
+  const { messageId, audioIndex = 0 } = recording;
+  const levels = waveform.length ? waveformLevels(waveform, waveBars) : decorativeLevels(messageId);
+  const share = recording.played ?? 0.2 + 0.6 * hashUnit(messageId * 8 + audioIndex);
+  const playedBars = Math.round(Math.min(0.8, Math.max(0.05, share)) * waveBars);
+  return levels
+    .map((level, index) => {
+      const color = index < playedBars ? "#40a7e3" : "#c5d7e6";
+      return `<i style="height:${Math.max(4, Math.round(level * 40))}px;background:${color}"></i>`;
+    })
+    .join("");
 }
 
 type ThumbnailImages = {
   readonly background: string;
   readonly avatar: string;
   readonly channelTitle: string;
+  /** Telegram's 5-bit levels for the voice; empty when the post or its waveform is gone. */
+  readonly waveform: readonly number[];
   readonly oswald: string;
   readonly roboto: string;
 };
@@ -127,18 +170,18 @@ html, body { width: 1280px; height: 720px; overflow: hidden; -webkit-font-smooth
 .voice { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
 .play { width: 64px; height: 64px; border-radius: 50%; background: #40a7e3; flex: none;
   display: grid; place-items: center; }
-.wave { display: flex; align-items: center; gap: 5px; height: 40px; }
+.wave { display: flex; align-items: flex-end; gap: 5px; height: 40px; }
 .wave i { display: block; width: 5px; border-radius: 5px; }
 .quote { font: ${fontSize}px/1.06 Oswald; color: #111; text-transform: uppercase; white-space: nowrap; }
-.footer { display: flex; justify-content: flex-end; margin-top: 10px; font: 20px Roboto; color: #a0acb6; }
+.footer { display: flex; justify-content: flex-end; margin-top: 13px; font: 20px Roboto; color: #a0acb6; }
 </style></head><body>
 <div class="scene"></div>
 <div class="bubble">
   <div class="author"><img src="${images.avatar}"><span>${escapeHtml(images.channelTitle)}</span></div>
   <div class="voice"><div class="play"><svg width="27" height="27" viewBox="0 0 24 24"><path fill="#fff" d="M7 4.5v15l13-7.5z"/></svg></div>
-    <div class="wave">${waveform(recording.messageId)}</div></div>
+    <div class="wave">${thumbnailWave(images.waveform, recording)}</div></div>
   <div class="quote">${lines.map(escapeHtml).join("<br>")}</div>
-  <div class="footer">голосовое · ${escapeHtml(date)}</div>
+  <div class="footer">${escapeHtml(date)}</div>
 </div>
 </body></html>`;
 }
@@ -177,6 +220,9 @@ export const renderThumbnail = Effect.fn("renderThumbnail")(function* (
     if (!avatar) throw new Error("Telegram served no image for the channel photo");
     return { title, avatar };
   });
+  const post = yield* attempt("Read the voice's Telegram waveform", (signal) =>
+    channelPost(channel, recording.messageId, signal),
+  );
   const work = yield* Effect.acquireRelease(
     attempt("Create thumbnail workspace", () => mkdtemp(join(tmpdir(), "maddyvoice-thumbnail-"))),
     (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
@@ -188,6 +234,7 @@ export const renderThumbnail = Effect.fn("renderThumbnail")(function* (
     ),
     avatar: profile.avatar,
     channelTitle: profile.title,
+    waveform: post?.card?.waveforms[recording.audioIndex ?? 0] ?? [],
     oswald: await dataUri(Paths.thumbnailFont, "font/ttf"),
     roboto: await dataUri(Paths.cardFont, "font/ttf"),
   }));

@@ -117,8 +117,26 @@ body.played .bubble { background: none; box-shadow: none; }
 </body></html>`;
 }
 
+/**
+ * Heights from 0 to 1 for `bars` bars resampled from Telegram's 100-point, 5-bit waveform;
+ * a dip rises to 60% of its taller neighbour so short pauses don't read as gaps. Shared by the
+ * video card and the thumbnail, so both draw the same wave.
+ */
+export function waveformLevels(raw: readonly number[], bars: number): number[] {
+  const peaks = Array.from({ length: bars }, (_, i) => {
+    if (!raw.length) return 0;
+    const from = Math.floor((i * raw.length) / bars);
+    const to = Math.max(from + 1, Math.floor(((i + 1) * raw.length) / bars));
+    return Math.max(...raw.slice(from, to)) / 31;
+  });
+  return peaks.map((peak, i) =>
+    Math.max(peak, 0.6 * Math.max(peaks[i - 1] ?? 0, peaks[i + 1] ?? 0)),
+  );
+}
+
 // Runs inside the page. fit() picks the scale; draw() paints the waveform in device pixels.
 const pageScript = `
+const waveformLevels = ${waveformLevels.toString()};
 const card = document.querySelector(".card"), text = document.querySelector(".text");
 const box = (element) => { const r = element.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
 window.fit = (scales, area, padding) => {
@@ -134,25 +152,18 @@ window.fit = (scales, area, padding) => {
   return scale;
 };
 window.draw = () => {
-  // Bars fill the row and resample Telegram's 100-point, 5-bit waveform; a dip rises
-  // to 60% of its taller neighbour so short pauses don't read as gaps.
+  // Bars fill the row.
   const wave = document.querySelector(".wave");
   const raw = wave.dataset.waveform ? wave.dataset.waveform.split(",").map(Number) : [];
   const dpr = devicePixelRatio, barW = Math.round(3 * dpr), gapW = Math.round(2 * dpr), maxH = Math.round(26 * dpr);
   const bars = Math.max(1, Math.floor((wave.parentElement.clientWidth * dpr + gapW) / (barW + gapW)));
-  const peaks = Array.from({ length: bars }, (_, i) => {
-    if (!raw.length) return 0;
-    const from = Math.floor((i * raw.length) / bars), to = Math.max(from + 1, Math.floor(((i + 1) * raw.length) / bars));
-    return Math.max(...raw.slice(from, to)) / 31;
-  });
   const canvas = document.createElement("canvas");
   canvas.width = bars * (barW + gapW) - gapW;
   canvas.height = maxH;
   canvas.style.cssText = "display:block;width:" + canvas.width / dpr + "px;height:" + maxH / dpr + "px";
   const context = canvas.getContext("2d");
   context.fillStyle = document.body.classList.contains("played") ? "#40a7e3" : "#c5d7e6";
-  peaks.forEach((peak, i) => {
-    const level = Math.max(peak, 0.6 * Math.max(peaks[i - 1] ?? 0, peaks[i + 1] ?? 0));
+  waveformLevels(raw, bars).forEach((level, i) => {
     const height = Math.max(Math.round(2 * dpr), Math.round(level * maxH));
     context.beginPath();
     context.roundRect(i * (barW + gapW), maxH - height, barW, height, barW / 2);

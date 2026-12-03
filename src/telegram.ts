@@ -154,6 +154,30 @@ export async function channelProfile(
   return parseChannelProfile(await response.text());
 }
 
+/** Up to 20 posts before `before` on the channel's public feed, oldest first. */
+async function channelPage(
+  channel: string,
+  before: number | undefined,
+  signal: AbortSignal,
+): Promise<Page> {
+  const url = new URL(`https://t.me/s/${channel}`);
+  if (before !== undefined) url.searchParams.set("before", String(before));
+  const response = await checkedFetch(url.href, {
+    signal,
+    headers: { "User-Agent": "maddyvoice/0.1" },
+  });
+  return parsePage(await response.text(), channel);
+}
+
+/** The post as the public feed shows it now, or undefined once it is gone. */
+export async function channelPost(
+  channel: string,
+  id: number,
+  signal: AbortSignal,
+): Promise<Post | undefined> {
+  return (await channelPage(channel, id + 1, signal)).posts.find((post) => post.id === id);
+}
+
 export class Telegram extends Context.Service<
   Telegram,
   {
@@ -166,18 +190,11 @@ export class Telegram extends Context.Service<
     Effect.gen(function* () {
       const config = yield* Settings;
       const page = (before?: number) =>
-        attempt("Read Telegram feed", async (signal) => {
-          const url = new URL(`https://t.me/s/${config.channel}`);
-          if (before !== undefined) url.searchParams.set("before", String(before));
-          const response = await checkedFetch(url.href, {
-            signal,
-            headers: { "User-Agent": "maddyvoice/0.1" },
-          });
-          return parsePage(await response.text(), config.channel);
-        });
+        attempt("Read Telegram feed", (signal) => channelPage(config.channel, before, signal));
       const post = Effect.fn("Telegram.post")(function* (id: number) {
-        const result = yield* page(id + 1);
-        const message = result.posts.find((item) => item.id === id);
+        const message = yield* attempt("Read Telegram feed", (signal) =>
+          channelPost(config.channel, id, signal),
+        );
         if (!message)
           return yield* new AppError({ message: `Telegram post #${id} is unavailable` });
         return message;

@@ -7,7 +7,7 @@ import { chapterLines, EpisodeTitler } from "./episode-title.ts";
 import { Media } from "./media.ts";
 import { NameAdditions } from "./name-additions.ts";
 import { Telegram } from "./telegram.ts";
-import { ThumbnailQuotes } from "./thumbnail-quote.ts";
+import { quotePosition, ThumbnailQuotes } from "./thumbnail-quote.ts";
 import { Transcriber } from "./transcription.ts";
 import { VideoTagGenerator } from "./video-tags.ts";
 import type { EpisodeDescription } from "./youtube.ts";
@@ -101,13 +101,15 @@ const Episode = Schema.Struct({
   thumbnail_quote: Schema.NullOr(Schema.String),
   tags: Schema.NullOr(Schema.fromJsonString(Schema.Array(Schema.String))),
   generation_version: Schema.BigInt,
+  thumbnail_voice: Schema.NullOr(Schema.String),
+  thumbnail_at: Schema.NullOr(Schema.Number),
 });
 
 const readEpisode = Effect.fn("readEpisode")(function* (head: Job) {
   const { db } = yield* Store;
   const row = yield* attempt("Read episode", () =>
-    db.query`SELECT number, duration, topic, thumbnail_quote, tags, generation_version
-      FROM episodes WHERE id=${head.id}`.get(),
+    db.query`SELECT number, duration, topic, thumbnail_quote, tags, generation_version,
+      thumbnail_voice, thumbnail_at FROM episodes WHERE id=${head.id}`.get(),
   );
   if (row === undefined)
     return yield* new AppError({ message: `Episode ${head.id} is not formed` });
@@ -117,6 +119,16 @@ const readEpisode = Effect.fn("readEpisode")(function* (head: Job) {
 /** The episode's number, which picks its scene for the video and the thumbnail. */
 export const episodeNumber = Effect.fn("episodeNumber")(function* (head: Job) {
   return Number((yield* readEpisode(head)).number);
+});
+
+/**
+ * The recording whose words the thumbnail quotes and how far into it they are said, or
+ * undefined when unknown.
+ */
+export const episodeThumbnailVoice = Effect.fn("episodeThumbnailVoice")(function* (head: Job) {
+  const { thumbnail_voice: id, thumbnail_at: at } = yield* readEpisode(head);
+  const job = (yield* episodeMembers(head)).find((member) => member.id === id);
+  return job && at !== null ? { job, at } : undefined;
 });
 
 /** Render every recording of the episode into the head's video and record where each starts. */
@@ -188,6 +200,7 @@ export const episodeMetadata = Effect.fn("episodeMetadata")(function* (head: Job
     const { topic, title, chapters } = yield* titler.title(voices);
     const speech = transcripts.join("\n\n");
     const thumbnailQuote = yield* (yield* ThumbnailQuotes).generate(speech);
+    const quoted = quotePosition(transcripts, thumbnailQuote);
     const tags = yield* (yield* VideoTagGenerator).generate(speech, { title, people: [] });
     const { db } = yield* Store;
     const iso = DateTime.formatIso(yield* DateTime.now);
@@ -195,7 +208,8 @@ export const episodeMetadata = Effect.fn("episodeMetadata")(function* (head: Job
       await using tx = await db.begin();
       await tx.query`UPDATE episodes SET topic=${topic}, thumbnail_quote=${thumbnailQuote},
         tags=${JSON.stringify(tags)}, generation_version=${episodeGenerationVersion},
-        updated_at=${iso} WHERE id=${head.id}`.run();
+        thumbnail_voice=${quoted ? members[quoted.voice]!.id : null},
+        thumbnail_at=${quoted?.at ?? null}, updated_at=${iso} WHERE id=${head.id}`.run();
       for (const [index, job] of members.entries())
         await tx.query`UPDATE jobs SET chapter=${chapters[index]!.title} WHERE id=${job.id}`.run();
       await tx.commit();
