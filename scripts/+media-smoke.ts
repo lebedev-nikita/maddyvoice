@@ -66,6 +66,17 @@ try {
       ),
     ],
     ["https://cdn4.telesco.pe/file/photo.jpg", await readFile(lime)],
+    // It draws the voice's own waveform, read from the post on the public feed: at full level
+    // throughout, every bar is full height.
+    [
+      "https://t.me/s/maddysontg?before=3",
+      Buffer.from(
+        '<div class="tgme_widget_message" data-post="maddysontg/2">' +
+          '<div class="tgme_widget_message_voice_player"><audio class="tgme_widget_message_voice" ' +
+          `src="https://cdn4.telesco.pe/audio" data-waveform="${Array(100).fill(31).join(",")}"></audio></div>` +
+          '<a class="tgme_widget_message_date"><time datetime="2026-10-26T01:02:03+00:00">01:02</time></a></div>',
+      ),
+    ],
   ]);
   const fakeFetch = Object.assign(
     async (input: string | URL | Request, init?: RequestInit) => {
@@ -332,7 +343,7 @@ try {
     Effect.gen(function* () {
       return yield* (yield* Thumbnails).render(
         "Большой рассказ",
-        { messageId: 2, publishedAt: "2026-10-26T01:02:03.000Z" },
+        { messageId: 2, publishedAt: "2026-10-26T01:02:03.000Z", played: 0.5 },
         join(directory, "thumbnails", "quote.png"),
       );
     }).pipe(
@@ -348,23 +359,24 @@ try {
   // Right padding of the white post card, the scene behind the portrait's hair, then the
   // card's left column, where the channel photo sits beside the author's name.
   const thumbnailPixels = await Promise.all(
-    ["crop=1:1:1215:360", "crop=1:1:20:20", "crop=60:640:700:40"].map((crop) =>
-      exec(
-        ffmpeg,
-        [
-          "-nostdin",
-          "-v",
-          "error",
-          "-i",
-          thumbnail,
-          "-vf",
-          `format=rgb24,${crop}`,
-          "-f",
-          "rawvideo",
-          "pipe:1",
-        ],
-        { encoding: "buffer" },
-      ).then(({ stdout }) => [...stdout]),
+    ["crop=1:1:1215:360", "crop=1:1:20:20", "crop=60:640:700:40", "crop=500:110:700:200"].map(
+      (crop) =>
+        exec(
+          ffmpeg,
+          [
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            thumbnail,
+            "-vf",
+            `format=rgb24,${crop}`,
+            "-f",
+            "rawvideo",
+            "pipe:1",
+          ],
+          { encoding: "buffer" },
+        ).then(({ stdout }) => [...stdout]),
     ),
   );
   assert(
@@ -380,8 +392,18 @@ try {
     column.slice(index * 3, index * 3 + 3),
   ).filter(([red, green, blue]) => red! < 40 && green! > 215 && blue! < 40).length;
   assert(photoPixels > 800, `The thumbnail card shows the channel photo: ${photoPixels} pixels`);
+  // The play button and the played half of full-height bars; quiet bars would leave only the
+  // button's 3,200 pixels.
+  const waveRow = thumbnailPixels[3]!;
+  const played = Array.from({ length: waveRow.length / 3 }, (_, index) =>
+    waveRow.slice(index * 3, index * 3 + 3),
+  ).filter(
+    ([red, green, blue]) =>
+      Math.abs(red! - 64) < 16 && Math.abs(green! - 167) < 16 && Math.abs(blue! - 227) < 16,
+  ).length;
+  assert(played > 6000, `The thumbnail plays the voice's own waveform: ${played} pixels`);
   console.log(
-    "Media smoke passed: full-frame slides, branding, post card with waveform progress, background for long posts, three-voice episode in one scene, H.264 1080p30 + AAC, full duration, quote thumbnail with the channel photo",
+    "Media smoke passed: full-frame slides, branding, post card with waveform progress, background for long posts, three-voice episode in one scene, H.264 1080p30 + AAC, full duration, quote thumbnail with the channel photo and the voice's waveform",
   );
 } finally {
   globalThis.fetch = originalFetch;
