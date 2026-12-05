@@ -5,6 +5,7 @@ import { AppError, attempt, Settings } from "./core.ts";
 import { listJobs, runSql, Store, type Job } from "./database.ts";
 import { commentsReadyAt, titleGenerationVersion, Topics, topicTitle } from "./topic.ts";
 import { YouTube } from "./youtube.ts";
+import { Notifier } from "./notify.ts";
 import { VideoTags } from "./video-tags.ts";
 import { thumbnailText, Thumbnails } from "./thumbnail.ts";
 import {
@@ -259,6 +260,9 @@ const processTitle = Effect.fn("processTitle")(function* (
       "UPDATE video_titles SET status='review', error=? WHERE job_id=?",
       ["Uploaded video ID changed; reconcile the title job", job.id],
     );
+    yield* (yield* Notifier).failed(`title-review:${job.id}`, {
+      message: `Title ${job.id}: uploaded video ID changed; reconcile the title job`,
+    });
     return;
   }
   if (yield* waitForComments(item, job, now)) return;
@@ -288,7 +292,9 @@ const processTitleWithRetry = Effect.fn("processTitleWithRetry")(function* (
   job: Job,
   requireThumbnail = false,
 ) {
+  const notifier = yield* Notifier;
   yield* processTitle(item, job, requireThumbnail).pipe(
+    Effect.tap(() => notifier.recovered(`title:${job.id}`, `Title ${job.id}: updated again`)),
     Effect.catch(
       Effect.fn(function* (error) {
         const failedAt = yield* DateTime.now;
@@ -308,6 +314,11 @@ const processTitleWithRetry = Effect.fn("processTitleWithRetry")(function* (
           ],
         );
         yield* Effect.logWarning(`Title ${job.id}: ${error.message}; retry scheduled`);
+        yield* notifier.failed(`title:${job.id}`, {
+          message: `Title ${job.id}: generation or update keeps failing`,
+          details: error.message,
+          after: 3,
+        });
       }),
     ),
   );

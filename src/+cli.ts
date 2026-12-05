@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Cause, Console, Effect, Layer, Option, Schedule, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { mkdir } from "node:fs/promises";
-import { attempt, json, Settings } from "./core.ts";
+import { AppError, attempt, json, Settings } from "./core.ts";
 import { getCursor, listJobs, Store, withWorkerLock } from "./database.ts";
 import { previewEpisode } from "./episode-preview.ts";
 import { EpisodeTitler } from "./episode-title.ts";
@@ -11,6 +11,7 @@ import { Media } from "./media.ts";
 import { ModelProxy } from "./model.ts";
 import { mergeAdditionsFile, NameAdditions } from "./name-additions.ts";
 import { NameChecker } from "./names.ts";
+import { Notifier, notifierLayer } from "./notify.ts";
 import { manageService } from "./service.ts";
 import { Telegram } from "./telegram.ts";
 import {
@@ -68,32 +69,58 @@ const run = Command.make(
   { once: Flag.Boolean("once").pipe(Flag.withDefault(false)), limit, test },
   ({ once, limit, test }) =>
     app(
-      withWorkerLock(
-        Effect.gen(function* () {
-          const settings = yield* Settings;
-          if (once) {
-            yield* scanAndPublish(limit, test);
-            yield* drainTitles(1);
-            return;
-          }
-          yield* Effect.logInfo(
-            `Watching https://t.me/${settings.channel} every ${settings.pollSeconds}s`,
-          );
-          const cycle = scanAndPublish(limit, test).pipe(
-            Effect.catch((error) => Effect.logWarning(error.message)),
-          );
-          const titleCycle = drainTitles(1).pipe(
-            Effect.catch((error) => Effect.logWarning(error.message)),
-          );
-          yield* Effect.all(
-            [
-              cycle.pipe(Effect.repeat(Schedule.spaced(`${settings.pollSeconds} seconds`))),
-              titleCycle.pipe(Effect.repeat(Schedule.spaced("5 minutes"))),
-            ],
-            { concurrency: "unbounded", discard: true },
-          );
-        }),
-      ),
+      Effect.gen(function* () {
+        const notifier = yield* Notifier;
+        yield* withWorkerLock(
+          Effect.gen(function* () {
+            const settings = yield* Settings;
+            if (once) {
+              yield* scanAndPublish(limit, test);
+              yield* drainTitles(1);
+              return;
+            }
+            yield* Effect.logInfo(
+              `Watching https://t.me/${settings.channel} every ${settings.pollSeconds}s`,
+            );
+            // Telegram or YouTube can time out once; a cycle failing three times in a row
+            // (15 minutes) is reported.
+            const watched = <R>(name: string, cycle: Effect.Effect<void, AppError, R>) =>
+              cycle.pipe(
+                Effect.tap(() => notifier.recovered(name, `The ${name} cycle works again`)),
+                Effect.catch((error) =>
+                  Effect.logWarning(error.message).pipe(
+                    Effect.andThen(
+                      notifier.failed(name, {
+                        message: `The ${name} cycle keeps failing`,
+                        details: error.message,
+                        after: 3,
+                      }),
+                    ),
+                  ),
+                ),
+              );
+            yield* Effect.all(
+              [
+                watched("publication", scanAndPublish(limit, test)).pipe(
+                  Effect.repeat(Schedule.spaced(`${settings.pollSeconds} seconds`)),
+                ),
+                watched("title", drainTitles(1)).pipe(Effect.repeat(Schedule.spaced("5 minutes"))),
+              ],
+              { concurrency: "unbounded", discard: true },
+            );
+          }),
+        ).pipe(
+          // Systemd restarts the worker; the report stays quiet for six hours across restarts.
+          Effect.tapCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : notifier.failed("stopped", {
+                  message: "The worker stopped with an error and restarts",
+                  details: Cause.pretty(cause),
+                }),
+          ),
+        );
+      }).pipe(Effect.provide(once ? Layer.empty : notifierLayer)),
     ),
 ).pipe(
   Command.withDescription("Poll continuously and publish queued audio; --once performs one cycle"),
