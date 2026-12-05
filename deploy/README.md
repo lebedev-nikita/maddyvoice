@@ -150,6 +150,10 @@ FFPROBE_PATH=/opt/ffmpeg/bin/ffprobe
 Restart the publisher after changing the build. To roll back, point the
 `/opt/ffmpeg` link at the previous build.
 
+BtbN no longer publishes 9.0, and its 9.1 build stalls on posts with several
+photos: the encode stops after a few frames and ignores `SIGTERM`. Keep the
+installed 9.0 build until a newer one passes `just test`.
+
 ## Install Chromium
 
 The publisher renders each video's Telegram-style post card once with headless
@@ -173,6 +177,58 @@ the CPU cools to 65 °C. The video is unchanged; rendering only takes longer. Pa
 and resumes appear in the journal. Set `RENDER_PAUSE_CELSIUS` and
 `RENDER_RESUME_CELSIUS` in `/etc/maddyvoice.env` to change the thresholds; the
 firmware itself throttles at 80 °C.
+
+The guard covers only renders on the Pi; with [Boat rendering](#render-on-boat)
+it runs only while Boat is unavailable.
+
+## Render on Boat
+
+With `RENDERER=boat` the worker encodes videos on a [Boat](https://boat.dev)
+sandbox. The Pi keeps everything else: the database, the queue, the Telegram
+downloads, the post card and the still frames, the YouTube upload. For each video
+it packs the encoder's inputs into one archive, starts a `default` sandbox (4
+vCPU) from the saved snapshot `maddyvoice-ffmpeg` without the account's secrets,
+uploads the archive, runs FFmpeg there, downloads the MP4 and deletes the
+sandbox. A 17-minute episode takes about three minutes and costs a fraction of a
+cent of the plan's included time.
+
+When Boat fails, the worker tries again after one minute and after two more,
+each time on a new sandbox, then renders on the Pi. A failed or interrupted job
+deletes its sandbox; if the deletion fails too, the sandbox stops on its own
+after two hours.
+
+`/etc/maddyvoice.env`:
+
+```dotenv
+RENDERER=boat
+BOAT_API_KEY=boat_...
+# BOAT_SNAPSHOT=maddyvoice-ffmpeg
+```
+
+Create the key from a Mac signed in to the paid account and write it straight to
+the Pi, so that it appears in no terminal or log. The `ci` preset lets the key
+create sandboxes and delete only those it created. It expires after a year;
+after that every render fails over to the Pi with warnings in the journal, until
+a new key replaces it.
+
+```sh
+boat api-key create maddyvoice-render --preset ci --ttl 365d --json | jq -r .secret |
+  ssh pi 'key=$(cat); printf "BOAT_API_KEY=%s\n" "$key" | sudo tee -a /etc/maddyvoice.env >/dev/null'
+```
+
+Restart the worker; the journal shows `Rendering on Boat sandbox bx_…` for each
+video. Set `RENDERER=local` or remove it to render on the Pi again.
+
+The snapshot holds Ubuntu 24.04's FFmpeg 6.1, the version of the CI checks, and
+keeps it when Boat updates its image. To rebuild it:
+
+```sh
+id=$(boat new --no-env --name maddyvoice-ffmpeg-build --json | jq -r 'select(.event=="ready") | .id')
+boat scp deploy/boat-ffmpeg.sh "$id:boat-ffmpeg.sh"
+boat exec "$id" -- bash boat-ffmpeg.sh
+boat snapshot "$id" maddyvoice-ffmpeg
+boat delete "$id" --yes
+```
 
 ## Operate
 
