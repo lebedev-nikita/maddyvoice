@@ -101,6 +101,8 @@ below. Existing YouTube publication dates cannot be reordered by a code update.
    sudo systemd-analyze verify deploy/maddyvoice.service deploy/maddyvoice-topics.service
    sudo install -m 0755 deploy/tg /opt/maddyvoice/bin/tg
    sudo install -m 0644 deploy/maddyvoice.service deploy/maddyvoice-topics.service /etc/systemd/system/
+   sudo install -D -m 0644 deploy/notify-failure.conf /etc/systemd/system/maddyvoice.service.d/notify-failure.conf
+   sudo install -D -m 0644 deploy/notify-failure.conf /etc/systemd/system/maddyvoice-thumbnails@.service.d/notify-failure.conf
    sudo systemctl daemon-reload
    ```
 
@@ -256,6 +258,45 @@ publishing through the same database.
 The Mac's LaunchAgent is uninstalled after cutover. Its retained local database
 is an old copy: do not start a second production worker or copy that database
 back over the Pi's current state.
+
+## Error notifications
+
+Failures a person should act on reach the owner's Telegram through the personal
+notifications Worker, under the service name `maddyvoice`. The worker reports:
+
+- a publication that fails three attempts in a row (the queue behind it waits);
+- a recording that enters `review` (repeated once a day while it stays there);
+- a title that fails three attempts in a row, or whose video ID changed;
+- a polling or title cycle that fails three times in a row, such as Telegram or
+  YouTube being unreachable for 15 minutes;
+- an exit with an error before systemd restarts it.
+
+Each problem is reported again no sooner than six hours later, across restarts;
+`/var/lib/maddyvoice/notifications.json` keeps when each was last sent. Once a
+reported problem clears, an `info` message says so. Single timeouts that the next
+cycle recovers from are not reported. Notifications go out only from `run`
+without `--once`; other CLI commands print their errors instead.
+
+`/etc/maddyvoice.env` holds the address and the service's key:
+
+```dotenv
+NOTIFY_URL=https://notifications.y87cgp.workers.dev
+NOTIFY_KEY=maddyvoice.<key>
+```
+
+Issue the key on the Mac with the personal-notifications skill and pipe it to the
+Pi, so that it appears in no terminal or log:
+
+```sh
+bun ~/.claude/skills/personal-notifications/scripts/service-key.ts maddyvoice |
+  ssh pi 'key=$(cat); printf "NOTIFY_URL=https://notifications.y87cgp.workers.dev\nNOTIFY_KEY=%s\n" "$key" | sudo tee -a /etc/maddyvoice.env >/dev/null'
+```
+
+Without these settings the worker runs silently. The drop-in
+[notify-failure.conf](notify-failure.conf) also connects `maddyvoice.service` and
+the thumbnail batches to the host's `notify-failure@` template, which reports a
+unit with its journal tail once systemd gives up on it: after ten failed starts
+in five minutes, or a batch stopped with exit 78.
 
 ## Recovery
 

@@ -15,8 +15,11 @@ export const attempt = <A>(message: string, work: (signal: AbortSignal) => Promi
 
 export function safeMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : "Unknown failure";
-  return message.replace(/https?:\/\/\S+/g, "[URL]").slice(0, 1500);
+  return redactUrls(message).slice(0, 1500);
 }
+
+/** Upload session URLs carry credentials; no URL leaves the process in a message. */
+export const redactUrls = (text: string) => text.replace(/https?:\/\/\S+/g, "[URL]");
 
 export const Paths = {
   videoOverlay: fileURLToPath(new URL("../assets/video-overlay.png", import.meta.url)),

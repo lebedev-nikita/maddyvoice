@@ -490,6 +490,10 @@ bun run cli retry maddysontg-7596-0 --allow-new-upload
 bun run cli retry maddysontg-7596-0
 ```
 
+With `NOTIFY_URL` and `NOTIFY_KEY` set, the worker reports repeated failures and
+recordings entering `review` to the owner's Telegram; see
+[Error notifications](deploy/README.md#error-notifications).
+
 ## Development
 
 ```sh

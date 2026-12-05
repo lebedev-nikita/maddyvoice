@@ -19,6 +19,7 @@ import {
   renderEpisodeVideo,
 } from "./episode-queue.ts";
 import { topicTitle } from "./topic.ts";
+import { Notifier } from "./notify.ts";
 import { randomUUID } from "node:crypto";
 
 export const poll = Effect.fn("poll")(function* () {
@@ -248,6 +249,7 @@ export const processJob = Effect.fn("processJob")(function* (
 
 export const drainQueue = Effect.fn("drainQueue")(function* (limit: number, testMode = false) {
   const youtube = yield* YouTube;
+  const notifier = yield* Notifier;
   const client = yield* youtube.load();
   yield* attempt("Verify destination YouTube channel", (signal) => client.verifyChannel(signal));
   yield* formEpisodes(yield* DateTime.now);
@@ -256,12 +258,18 @@ export const drainQueue = Effect.fn("drainQueue")(function* (limit: number, test
     if (!job) return;
     if (job.status === "review") {
       yield* Effect.logWarning(`${job.id}: publication queue blocked for review`);
+      yield* notifier.failed(`review:${job.id}`, {
+        message: `${job.id} needs review; later recordings stay unpublished`,
+        details: job.error ?? undefined,
+        quietHours: 24,
+      });
       return;
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     if (job.next_attempt > BigInt(now)) return;
     const result = yield* processJob(job, testMode ? "private" : undefined).pipe(Effect.result);
     if (result._tag === "Success") {
+      yield* notifier.recovered(`publish:${job.id}`, `${job.id}: publication works again`);
       if (!result.success) return;
       continue;
     }
@@ -273,6 +281,12 @@ export const drainQueue = Effect.fn("drainQueue")(function* (limit: number, test
       job.id,
     ]);
     yield* Effect.logError(`${job.id}: ${result.failure.message}; later recordings remain blocked`);
+    // A single timeout retries on its own; a failure that keeps coming back needs a person.
+    yield* notifier.failed(`publish:${job.id}`, {
+      message: `${job.id}: publication keeps failing; later recordings stay unpublished`,
+      details: result.failure.message,
+      after: 3,
+    });
     return;
   }
 });
