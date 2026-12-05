@@ -34,6 +34,9 @@ bun run cli preview 7596
 ```
 
 The preview command writes an MP4 under `data/videos/` without publishing it.
+With `RENDERER=boat` the FFmpeg encode runs on a [Boat](https://boat.dev)
+sandbox and only falls back to this machine when Boat fails; see
+[Render on Boat](deploy/README.md#render-on-boat).
 Telegram credentials are unnecessary for this public channel. Reading relies
 on Telegram's public web preview; unavailable or changed markup produces an
 error and preserves the live cursor rather than silently skipping posts.
@@ -501,5 +504,6 @@ metadata limits, upload recovery and committing sessions before network writes.
 The FFmpeg smoke test verifies full-frame image order, branding, the post card
 and its advancing waveform, a background for posts without photos, both stream
 durations and codecs. It uses generated local fixtures and a local Chromium, and
-makes no external requests. CI runs the same checks.
+makes no external requests. CI runs the same checks. The Boat encoder is tested against a
+fake Boat API whose sandbox is a local directory.
 [Asset attribution](assets/README.md).
