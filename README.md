@@ -66,7 +66,12 @@ place stop at a fixed point per voice between 20% and 80%.
 
 Before uploading, the worker transcribes every voice, writes the title, YouTube
 chapters, thumbnail quote and tags, and keeps all of it in BoxDB. The title names
-the main topic of the episode, follows the same style rules as single-voice titles
+the main topic of the episode by its proper names where the speech gives them (a
+nick, game, platform or event rather than "a streamer" or "the event"), since
+they are what YouTube recommends by. Names viewers search for most
+(`titleAnchors` in [src/title-style.ts](src/title-style.ts): NASRAL, GTA 6) go
+into the title whenever the speech ties them to its main topic, however few words
+they get. It follows the same style rules as single-voice titles
 and passes the same independent review against the speech; comments and YouTube
 captions are not used. Every voice is a chapter of its own; a voice shorter than
 ten seconds opens the next chapter instead, since YouTube shows chapters only

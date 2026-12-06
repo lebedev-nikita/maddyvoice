@@ -13,7 +13,7 @@ import { VideoTagGenerator } from "./video-tags.ts";
 import type { EpisodeDescription } from "./youtube.ts";
 
 /** Bump to regenerate the saved title, chapters, quote and tags of unpublished episodes. */
-const episodeGenerationVersion = 1;
+const episodeGenerationVersion = 2;
 
 /** The first recording of an episode carries its upload and stands for it in the queue. */
 export const episodeHead = (job: Job) => job.episode_id === job.id;
