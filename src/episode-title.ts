@@ -1,7 +1,7 @@
 import { Config, Context, Effect, Layer, Schema } from "effect";
 import { AppError, attempt } from "./core.ts";
 import { isolatedModel } from "./model.ts";
-import { titleStyle } from "./title-style.ts";
+import { anchorsIn, titleStyle } from "./title-style.ts";
 import { reviewedTopic, reviewPrompt, TopicReview, validateReview } from "./topic-review.ts";
 import { spokenTitle, topicTitle, validateTopic } from "./topic.ts";
 
@@ -25,14 +25,45 @@ export function chapterTime(seconds: number) {
   return hours ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
 }
 
+/** The anchors an episode's speech mentions; its title carries those tied to the main topic. */
+const episodeAnchors = (voices: readonly EpisodeVoice[]) =>
+  anchorsIn(voices.map((voice) => voice.transcript).join("\n\n"));
+
+/** Asks a title to carry the anchors the speech ties to its main topic, however few words they get. */
+function anchorRule(anchors: readonly string[]) {
+  if (!anchors.length) return "";
+  const many = anchors.length > 1;
+  return (
+    `Речь упоминает ${anchors.join(", ")} — по ${many ? "этим именам" : "этому имени"} зрители ищут ` +
+    `чаще всего. Назови ${many ? "такое имя" : "его"} в заголовке, если речь сама связывает ` +
+    `${many ? "его" : "это имя"} с основной темой: тема происходит на нём, касается его или вызвана им, ` +
+    `даже если словами ему отведено немного. Если имя упомянуто мимоходом, в планах или в другой теме, ` +
+    `не притягивай его и не придумывай связок вроде «перед», «после» или «из-за», которых нет в речи. ` +
+    (anchors.includes("GTA 6")
+      ? `GTA без номера части в речи — это GTA 6: пиши GTA так, как в речи, номер программа добавит сама. `
+      : "")
+  );
+}
+
 export function episodeTitlePrompt(voices: readonly EpisodeVoice[]) {
   return (
     `Ниже расшифровки голосовых сообщений Ильи Мэддисона, записанных подряд; из них собран один ролик. ` +
     `Продолжи заголовок «Мэддисон …» для всего ролика по его основной теме — той, которой посвящена ` +
     `бо́льшая часть речи. Не перечисляй темы и не пытайся охватить всё. 2–8 слов на русском, 8–75 символов. ` +
     titleStyle +
-    `Не включай имя автора, дату, кавычки, слова «голосовое сообщение» и «выпуск». Ники и имена пиши так, ` +
-    `как они записаны в расшифровке. Если речь главным образом о конкретном человеке, назови его ник. ` +
+    `Не включай имя автора, дату, кавычки, слова «голосовое сообщение» и «выпуск». ` +
+    `Имена собственные — якоря, по которым YouTube находит и рекомендует ролик, поэтому называй предмет ` +
+    `разговора его именем, а не общим словом: ник человека или стримера, название игры, канала, ` +
+    `площадки, ивента, турнира, компании или места. Пиши «о Blasphemous», а не «о пройденной игре», ` +
+    `«критикует Бустера», а не «критикует стримера», «о бане на Twitch», а не «о бане на стриминге». ` +
+    `Назови одно–три имени, к которым относится основная тема, а не случайно упомянутые, и не жертвуй ` +
+    `ради них смыслом. Бери только имена, которые есть в расшифровке; не угадывай название по описанию. ` +
+    `Ники пиши так, как они записаны в расшифровке, а названия игр, площадок и сервисов — в оригинальном ` +
+    `латинском написании, даже если расшифровка записала их кириллицей: «Hollow Knight», а не «Холлоу Найт». ` +
+    `Перед ответом проверь каждое общее слово заголовка — игра, стрим, ` +
+    `стример, ивент, поездка, страна, площадка: если речь называет его по имени, замени слово этим именем. ` +
+    `Если имени в речи нет, назови предмет словами. ` +
+    anchorRule(episodeAnchors(voices)) +
     `Затем назови главы для YouTube: каждое голосовое — отдельная глава, по одному названию на голосовое ` +
     `в том же порядке. Название главы — 2–6 слов на русском о том, что в этом голосовом главное, ` +
     `по существу и без развязки, с теми же правилами, что заголовок. Соседние главы называй по-разному. ` +
@@ -107,6 +138,7 @@ export class EpisodeTitler extends Context.Service<
       );
       const title = Effect.fn("EpisodeTitler.title")(function* (voices: readonly EpisodeVoice[]) {
         const transcript = voices.map((voice) => voice.transcript).join("\n\n");
+        const anchors = episodeAnchors(voices);
         let chapters: readonly Chapter[] = [];
         // The same independent review as for single voices checks the title against the speech.
         const generate = () =>
@@ -130,7 +162,7 @@ export class EpisodeTitler extends Context.Service<
           );
         // The same independent review as for single voices checks the title against the speech.
         const verify = (speech: string, topic: string) =>
-          run(reviewPrompt(speech, spokenTitle(topic)), TopicReview, {
+          run(reviewPrompt(speech, spokenTitle(topic), anchors), TopicReview, {
             model: reviewModel,
             reasoningEffort: "medium",
           }).pipe(

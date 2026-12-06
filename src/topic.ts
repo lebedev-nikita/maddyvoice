@@ -19,7 +19,7 @@ const bareGta = new RegExp(
 );
 
 /** GTA 6 is the popular search, so a title's GTA means it unless another part is named. */
-function withGtaPart(text: string) {
+export function withGtaPart(text: string) {
   return text.replace(bareGta, "$& 6");
 }
 

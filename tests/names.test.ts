@@ -137,10 +137,10 @@ describe("names dictionary", () => {
     expect(shipped.length).toBeLessThanOrEqual(900);
   });
 
-  it("spells Blasphemous as Бласфемус, not as the BLAST tournament", async () => {
+  it("spells Бластфемус as Blasphemous, not as the BLAST tournament", async () => {
     const shipped = decodeNames(JSON.parse(await readFile(Paths.names, "utf8")));
     expect(
-      autocorrect("добил я Бластфемус, день после Бластфемуса, Blasphemous и Бласт", shipped),
-    ).toBe("добил я Бласфемус, день после Бласфемуса, Бласфемус и BLAST");
+      autocorrect("добил я Бластфемус, день после Бласфемуса, Blasphemous и Бласт", shipped),
+    ).toBe("добил я Blasphemous, день после Blasphemous, Blasphemous и BLAST");
   });
 });
