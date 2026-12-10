@@ -12,10 +12,10 @@ tables:
       thumbnail_quote?: TEXT
       tags?: TEXT[]
       generation_version: INTEGER DEFAULT 0
-      thumbnail_voice?: TEXT
-      thumbnail_at?: REAL
       created_at: TEXT
       updated_at: TEXT
+      thumbnail_voice?: TEXT
+      thumbnail_at?: REAL
   jobs:
     columns:
       id: TEXT PRIMARY KEY
@@ -45,6 +45,14 @@ tables:
       chapter?: TEXT
     constraints:
       - unique: [channel, message_id, audio_index]
+  live_posts:
+    columns:
+      channel: TEXT
+      message_id: INTEGER
+      snapshot: TEXT
+      next_attempt?: INTEGER DEFAULT 0
+    constraints:
+      - primary_key: [channel, message_id]
   name_additions:
     columns:
       key: TEXT PRIMARY KEY
@@ -154,3 +162,9 @@ migrations:
   - version: "20261114000001"
     name: name_additions
     checksum: 6a29b4820708b1292e1632b5412cc2e7c0f532302c1bd6f0ae6d4ce99467ce65
+  - version: "20261204000000"
+    name: thumbnail_voice
+    checksum: b13b8e77ec6bbe0105f7c890d76b9fbf130899ddd638082c7fc05b9b026406d4
+  - version: "20261210000000"
+    name: live_posts
+    checksum: 3f040ef778038efcb70db2a5a3b3726cf30874110760516c0f22e6913fb28f71

@@ -20,6 +20,7 @@ import {
 } from "./episode-queue.ts";
 import { topicTitle } from "./topic.ts";
 import { Notifier } from "./notify.ts";
+import { archiveLiveVoices, readRecording } from "./voice-archive.ts";
 import { randomUUID } from "node:crypto";
 
 export const poll = Effect.fn("poll")(function* () {
@@ -147,14 +148,9 @@ const ensureRendered = Effect.fn("ensureRendered")(function* (job: Job, now: str
       video_size: BigInt(rendered.size),
     };
   }
-  const telegram = yield* Telegram;
   const media = yield* Media;
-  const post = yield* telegram.post(Number(job.message_id));
-  if (post.forwarded)
-    return yield* new AppError({
-      message: "Recording is now marked as forwarded; refusing to publish it as an original",
-    });
-  const rendered = yield* media.render(post, Number(job.audio_index), job.id);
+  const { post, audioIndex, archive } = yield* readRecording(job, true);
+  const rendered = yield* media.render(post, audioIndex, job.id, archive);
   yield* runSql(
     "Save rendered video",
     "UPDATE jobs SET status='ready', video_path=?, video_sha256=?, video_size=?, updated_at=? WHERE id=?",
@@ -248,11 +244,18 @@ export const processJob = Effect.fn("processJob")(function* (
 });
 
 export const drainQueue = Effect.fn("drainQueue")(function* (limit: number, testMode = false) {
+  yield* formEpisodes(yield* DateTime.now);
+  yield* publishReadyQueue(limit, testMode);
+});
+
+export const publishReadyQueue = Effect.fn("publishReadyQueue")(function* (
+  limit: number,
+  testMode = false,
+) {
   const youtube = yield* YouTube;
   const notifier = yield* Notifier;
   const client = yield* youtube.load();
   yield* attempt("Verify destination YouTube channel", (signal) => client.verifyChannel(signal));
-  yield* formEpisodes(yield* DateTime.now);
   for (let completed = 0; completed < limit; completed++) {
     const job = yield* nextPublication();
     if (!job) return;
@@ -295,8 +298,14 @@ export const scanAndPublish = Effect.fn("scanAndPublish")(function* (
   limit: number,
   testMode = false,
 ) {
-  yield* poll();
+  yield* scanLive();
   yield* drainQueue(limit, testMode);
+});
+
+export const scanLive = Effect.fn("scanLive")(function* () {
+  const scanned = yield* poll().pipe(Effect.result);
+  yield* archiveLiveVoices();
+  if (scanned._tag === "Failure") return yield* scanned.failure;
 });
 
 export const previewPost = Effect.fn("previewPost")(function* (messageId: number) {

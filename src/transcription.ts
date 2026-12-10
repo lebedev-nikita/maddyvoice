@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import OpenAI, { toFile } from "openai";
@@ -124,6 +124,7 @@ export class Transcriber extends Context.Service<
       post: Post,
       audioIndex: number,
       nearby?: readonly string[],
+      archivedAudio?: string,
     ): Effect.Effect<string, AppError>;
   }
 >()("maddyvoice/Transcriber") {
@@ -157,6 +158,7 @@ export class Transcriber extends Context.Service<
         post: Post,
         audioIndex: number,
         keywords: readonly string[],
+        archivedAudio?: string,
       ) {
         const audioUrl = post.audio[audioIndex];
         if (!audioUrl)
@@ -167,22 +169,31 @@ export class Transcriber extends Context.Service<
           return yield* new AppError({
             message: "Set OPENAI_TRANSCRIPTION_API_KEY to transcribe voices",
           });
-        yield* attempt("Create transcript directory", () =>
-          mkdir(directory, { recursive: true, mode: 0o700 }),
-        );
-        const audio = yield* Effect.acquireRelease(
-          Effect.succeed(join(directory, `.${id}.audio`)),
-          (path) => Effect.promise(() => rm(path, { force: true })),
-        );
-        yield* attempt("Download Telegram audio", (signal) =>
-          downloadMedia(audioUrl, audio, maxAudioBytes, signal),
-        );
+        let audio = archivedAudio;
+        if (!audio) {
+          yield* attempt("Create transcript directory", () =>
+            mkdir(directory, { recursive: true, mode: 0o700 }),
+          );
+          const temporary = yield* Effect.acquireRelease(
+            Effect.succeed(join(directory, `.${id}.audio`)),
+            (path) => Effect.promise(() => rm(path, { force: true })),
+          );
+          yield* attempt("Download Telegram audio", (signal) =>
+            downloadMedia(audioUrl, temporary, maxAudioBytes, signal),
+          );
+          audio = temporary;
+        }
+        const voice = yield* attempt("Read audio for transcription", async () => {
+          if ((await stat(audio)).size > maxAudioBytes)
+            throw new Error("Media exceeds download limit");
+          return readFile(audio);
+        });
         const { text } = yield* Effect.tryPromise({
           try: async (signal) =>
             client.value.audio.transcriptions.create(
               {
                 // Telegram serves Opus in Ogg as .oga; the API recognises the format by .ogg.
-                file: await toFile(await readFile(audio), "voice.ogg", { type: "audio/ogg" }),
+                file: await toFile(voice, "voice.ogg", { type: "audio/ogg" }),
                 model,
                 language: "ru",
                 ...(hints ? { keywords: [...keywords] } : {}),
@@ -201,11 +212,18 @@ export class Transcriber extends Context.Service<
         post: Post,
         audioIndex: number,
         nearby: readonly string[] = [],
+        archivedAudio?: string,
       ) {
         const id = `${config.channel}-${post.id}-${audioIndex}`;
         const names = yield* readNames(Paths.names);
         const added = (yield* additions.list()).map((addition) => addition.name);
-        const heard = yield* recognise(id, post, audioIndex, keywordsFor(names, nearby, added));
+        const heard = yield* recognise(
+          id,
+          post,
+          audioIndex,
+          keywordsFor(names, nearby, added),
+          archivedAudio,
+        );
         const triggers = findTriggers(heard, names);
         const known = yield* store.verdicts(id, model);
         const unknown = triggers.filter((trigger) => !(trigger.key in known));

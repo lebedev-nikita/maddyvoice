@@ -1,6 +1,6 @@
 import { DateTime, Effect } from "effect";
 import { AppError, json } from "./core.ts";
-import { episodeGapMs, groupEpisodes } from "./episode.ts";
+import { episodeGapMs, groupEpisodes, type Recording } from "./episode.ts";
 import { chapterLines, EpisodeTitler } from "./episode-title.ts";
 import { Media } from "./media.ts";
 import { Telegram, type Post } from "./telegram.ts";
@@ -9,18 +9,20 @@ import { Transcriber } from "./transcription.ts";
 const time = (post: Post) => Date.parse(post.date);
 
 /** The episode containing a voice among the posts read so far, with the edges of both. */
-function episodeOf(posts: Iterable<Post>, messageId: number) {
+function episodeOf(posts: Iterable<Post>, messageId: number, knownEpisode?: readonly Recording[]) {
   const feed = [...posts].sort((a, b) => a.id - b.id);
-  const episode = groupEpisodes(feed).find((recordings) =>
-    recordings.some((recording) => recording.post.id === messageId),
-  );
+  const episode =
+    knownEpisode ??
+    groupEpisodes(feed).find((recordings) =>
+      recordings.some((recording) => recording.post.id === messageId),
+    );
   return (
     episode && {
       episode,
       first: time(episode[0]!.post),
       last: time(episode.at(-1)!.post),
-      oldest: feed[0]!,
-      latest: feed.at(-1)!,
+      oldest: feed[0] ?? episode[0]!.post,
+      latest: feed.at(-1) ?? episode[0]!.post,
       feed,
     }
   );
@@ -32,9 +34,14 @@ function episodeOf(posts: Iterable<Post>, messageId: number) {
  * `notes` are the author's text posts within half a gap of the episode's voices, `nearby`
  * their texts.
  */
-export const episodeAround = Effect.fn("episodeAround")(function* (messageId: number) {
+export const episodeAround = Effect.fn("episodeAround")(function* (
+  messageId: number,
+  knownEpisode?: readonly Recording[],
+) {
   const telegram = yield* Telegram;
   const newest = Math.max(...(yield* telegram.page()).posts.map((post) => post.id));
+  // The publisher already knows the episode's membership, even if its voices disappear
+  // from the public feed. The feed still supplies nearby text posts for name hints.
   const posts = new Map<number, Post>();
   // Set once the page holding the channel's first messages has been read.
   let start = false;
@@ -60,7 +67,7 @@ export const episodeAround = Effect.fn("episodeAround")(function* (messageId: nu
   yield* load(messageId + 1);
   let ahead = messageId;
   for (let pages = 0; pages < 100; pages++) {
-    const found = episodeOf(posts.values(), messageId);
+    const found = episodeOf(posts.values(), messageId, knownEpisode);
     if (!found)
       return yield* new AppError({
         message: `Telegram post #${messageId} is not an original voice message`,

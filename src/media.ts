@@ -126,7 +126,12 @@ const cardFont = "card-font.ttf";
 export class Media extends Context.Service<
   Media,
   {
-    render(post: Post, audioIndex: number, key: string): Effect.Effect<Rendered, AppError>;
+    render(
+      post: Post,
+      audioIndex: number,
+      key: string,
+      archive?: Recording["archive"],
+    ): Effect.Effect<Rendered, AppError>;
     /**
      * Render the recordings in order into one video in a single scene, chosen by the video's
      * number so consecutive videos differ; `starts` are the recordings' offsets in seconds.
@@ -178,41 +183,57 @@ export class Media extends Context.Service<
         return { path, ...(yield* attempt("Fingerprint video", () => fingerprint(path))) };
       });
 
+      const prepareAudio = Effect.fn("Media.prepareAudio")(function* (
+        { post, audioIndex, archive }: Recording,
+        path: string,
+      ) {
+        if (archive)
+          return yield* attempt("Copy archived audio", () => copyFile(archive.audio, path));
+        const url = post.audio[audioIndex];
+        if (!url) return yield* new AppError({ message: "Recording has no downloadable audio" });
+        yield* attempt("Download Telegram audio", (signal) =>
+          downloadMedia(url, path, 512 * 1024 * 1024, signal),
+        );
+      });
+
+      const preparePhotos = Effect.fn("Media.preparePhotos")(function* (
+        { post, archive }: Recording,
+        directory: string,
+      ) {
+        if (archive?.images.length) return archive.images;
+        return yield* Effect.forEach(post.images, (picture, index) =>
+          attempt("Download attached image", async (signal) => {
+            const input = join(directory, `input-${index}`);
+            await downloadMedia(picture, input, 50 * 1024 * 1024, signal);
+            return input;
+          }),
+        );
+      });
+
       /**
        * Prepare one voice in `part` of the workspace `work` over `background` unless it has
        * photos of its own, and return the encoder step that renders it; `position` marks its
        * place in an episode. The step's paths are relative to `work`.
        */
       const segment = Effect.fn("Media.segment")(function* (
-        { post, audioIndex }: Recording,
+        recording: Recording,
         background: string,
         position: string,
         work: string,
         part: string,
       ) {
-        const audioUrl = post.audio[audioIndex];
-        if (!audioUrl)
-          return yield* new AppError({ message: "Recording has no downloadable audio" });
+        const { post, audioIndex } = recording;
         const directory = join(work, part);
         const local = (path: string) => relative(work, path);
         const audioPath = join(directory, "audio");
-        yield* attempt("Download Telegram audio", (signal) =>
-          downloadMedia(audioUrl, audioPath, 512 * 1024 * 1024, signal),
-        );
+        yield* prepareAudio(recording, audioPath);
         const duration = yield* probeDuration(audioPath);
         const fps = 30;
         // Attached photos fill the frame; otherwise each post rotates through the backgrounds.
-        const pictures = post.images.length > 0 ? post.images : [background];
         const card = yield* postCard.render(post, audioIndex, directory, position);
+        const pictures = yield* preparePhotos(recording, directory);
         const frames: string[] = [];
-        for (const [index, picture] of pictures.entries()) {
-          let input = picture;
-          if (post.images.length > 0) {
-            input = join(directory, `input-${index}`);
-            yield* attempt("Download attached image", (signal) =>
-              downloadMedia(picture, input, 50 * 1024 * 1024, signal),
-            );
-          }
+        for (const [index, input] of (pictures.length ? pictures : [background]).entries()) {
           const frame = join(directory, `frame-${index}.png`);
           frames.push(local(frame));
           yield* execute(config.ffmpeg, [
@@ -231,7 +252,7 @@ export class Media extends Context.Service<
             "-filter_complex",
             "[0:v]scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos," +
               "crop=1920:1080:(iw-ow)/2:(ih-oh)/2," +
-              `setsar=1,${post.images.length ? "eq=saturation=0.94," : ""}format=rgba[photo];` +
+              `setsar=1,${pictures.length ? "eq=saturation=0.94," : ""}format=rgba[photo];` +
               `[photo][1:v]overlay=0:840:format=auto[branded];` +
               `[branded][2:v]overlay=${card.x}:${card.y}:format=auto,format=rgb24[frame]`,
             "-map",
@@ -352,11 +373,18 @@ export class Media extends Context.Service<
         post: Post,
         audioIndex: number,
         key: string,
+        archive?: Recording["archive"],
       ) {
         const { root, work } = yield* workspace(key);
         // Each post rotates through the backgrounds.
         const background = backgrounds[post.id % backgrounds.length]!;
-        const video = yield* segment({ post, audioIndex }, background, "", work, "");
+        const video = yield* segment(
+          { post, audioIndex, ...(archive ? { archive } : {}) },
+          background,
+          "",
+          work,
+          "",
+        );
         yield* encoder.run({ directory: work, steps: [video.step], outputs: [video.output] });
         return {
           ...(yield* save(join(work, video.output), root, key)),

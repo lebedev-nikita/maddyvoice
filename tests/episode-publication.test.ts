@@ -1,10 +1,11 @@
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { Effect, Layer, Schema } from "effect";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AppError, attempt, Settings } from "../src/core.ts";
 import { listJobs, runSql, savePosts, Store, type Job } from "../src/database.ts";
+import type { Recording } from "../src/episode.ts";
 import { fingerprint, Media } from "../src/media.ts";
 import { ModelProxy } from "../src/model.ts";
 import { NameChecker } from "../src/names.ts";
@@ -12,7 +13,7 @@ import { Telegram, type Post } from "../src/telegram.ts";
 import { Thumbnails, type ThumbnailRecording } from "../src/thumbnail.ts";
 import { Topics } from "../src/topic.ts";
 import { Transcriber, TranscriptStore } from "../src/transcription.ts";
-import { drainQueue } from "../src/worker.ts";
+import { drainQueue, scanLive } from "../src/worker.ts";
 import { listTitles, regenerateTitles } from "../src/titles.ts";
 import { episodeMetadata } from "../src/episode-queue.ts";
 import { videoMetadata, YouTube, YouTubeClient, type EpisodeDescription } from "../src/youtube.ts";
@@ -75,7 +76,7 @@ class Client extends YouTubeClient {
   }
 }
 
-async function fixture(feed: Post[]) {
+async function fixture(feed: Post[], archivedAudio?: string[], renderedVoices?: Recording[]) {
   const dataDir = await mkdtemp(join(tmpdir(), "maddyvoice-episode-test-"));
   temporary.push(dataDir);
   const video = join(dataDir, "video.mp4");
@@ -123,6 +124,7 @@ async function fixture(feed: Post[]) {
         }),
       renderEpisode: (recordings, scene) =>
         Effect.sync(() => {
+          renderedVoices?.push(...recordings);
           renders.push({ recordings: recordings.map((item) => item.post.id), scene });
           return {
             path: video,
@@ -157,12 +159,65 @@ async function fixture(feed: Post[]) {
           }),
       }),
     ),
-    episodeFakes(calls),
+    episodeFakes(calls, archivedAudio),
   ).pipe(Layer.provideMerge(settings));
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
   return { client, calls, renders, singles, thumbnails, run, dataDir };
 }
+
+it("archives voices during the scan and publishes a deleted voice with its saved reactions", async () => {
+  const start = post(10, 30, false);
+  const makeVoice = (id: number, views: string, count: string): Post => ({
+    ...post(id, 12),
+    audio: [`https://cdn4.telesco.pe/${id}.ogg`],
+    card: {
+      author: "Мэддисон",
+      avatar: "",
+      views,
+      edited: false,
+      reactions: [{ emoji: "👍", image: "", count, paid: false }],
+      waveforms: [[1, 5, 8]],
+    },
+  });
+  const feed = [start];
+  const transcribed: string[] = [];
+  const rendered: Recording[] = [];
+  const { run, client, calls, dataDir } = await fixture(feed, transcribed, rendered);
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    return new Response(url === "https://cdn4.telesco.pe/11.ogg" ? "voice eleven" : "voice twelve");
+  });
+  try {
+    await run(scanLive());
+    feed.push(makeVoice(11, "10", "2"), makeVoice(12, "20", "3"));
+    await run(scanLive());
+    const voice11 = join(dataDir, "voices/maddysontg/11/voice-0.ogg");
+    const voice12 = join(dataDir, "voices/maddysontg/12/voice-0.ogg");
+    expect(await readFile(voice11, "utf8")).toBe("voice eleven");
+    expect(await readFile(voice12, "utf8")).toBe("voice twelve");
+    expect(client.starts).toEqual([]);
+
+    feed.splice(1, 2, makeVoice(12, "90", "17"), post(13, 11, false, "Заметка рядом"));
+    await run(scanLive());
+    await run(drainQueue(10));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(transcribed).toEqual([voice11, voice12]);
+    expect(calls.learned).toEqual([[13]]);
+    expect(
+      rendered.map(({ post: voice, archive }) => [
+        archive?.audio,
+        voice.card?.views,
+        voice.card?.reactions[0]?.count,
+      ]),
+    ).toEqual([
+      [voice11, "10", "2"],
+      [voice12, "90", "17"],
+    ]);
+    expect(client.published).toEqual(["maddysontg-11-0"]);
+  } finally {
+    fetch.mockRestore();
+  }
+}, 15_000);
 
 it("publishes recordings after the cutover as one episode once six hours of silence follow", async () => {
   const feed = [

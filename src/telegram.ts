@@ -20,7 +20,7 @@ const CardSchema = Schema.Struct({
   waveforms: Schema.Array(Schema.Array(Schema.Int)),
 });
 
-const PostSchema = Schema.Struct({
+export const PostSchema = Schema.Struct({
   id: Schema.Int,
   url: Schema.String,
   date: Schema.String,

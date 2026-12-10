@@ -6,10 +6,10 @@ import { episodeAround } from "./episode-preview.ts";
 import { chapterLines, EpisodeTitler } from "./episode-title.ts";
 import { Media } from "./media.ts";
 import { NameAdditions } from "./name-additions.ts";
-import { Telegram } from "./telegram.ts";
 import { quotePosition, ThumbnailQuotes } from "./thumbnail-quote.ts";
 import { Transcriber } from "./transcription.ts";
 import { VideoTagGenerator } from "./video-tags.ts";
+import { readRecording } from "./voice-archive.ts";
 import type { EpisodeDescription } from "./youtube.ts";
 
 /** Bump to regenerate the saved title, chapters, quote and tags of unpublished episodes. */
@@ -133,20 +133,9 @@ export const episodeThumbnailVoice = Effect.fn("episodeThumbnailVoice")(function
 
 /** Render every recording of the episode into the head's video and record where each starts. */
 export const renderEpisodeVideo = Effect.fn("renderEpisodeVideo")(function* (head: Job) {
-  const telegram = yield* Telegram;
   const media = yield* Media;
   const members = yield* episodeMembers(head);
-  const recordings = yield* Effect.forEach(members, (job) =>
-    telegram.post(Number(job.message_id)).pipe(
-      Effect.flatMap((post) =>
-        post.forwarded
-          ? new AppError({
-              message: `Recording ${job.id} is now marked as forwarded; refusing to publish it as an original`,
-            })
-          : Effect.succeed({ post, audioIndex: Number(job.audio_index) }),
-      ),
-    ),
-  );
+  const recordings = yield* Effect.forEach(members, (job) => readRecording(job, true));
   const rendered = yield* media.renderEpisode(recordings, yield* episodeNumber(head), head.id);
   const { db } = yield* Store;
   const iso = DateTime.formatIso(yield* DateTime.now);
@@ -181,17 +170,13 @@ export const episodeMetadata = Effect.fn("episodeMetadata")(function* (head: Job
   // Once the upload has begun, its title and chapters are on YouTube: keep them.
   const frozen = complete && uploadStarted(members[0]!);
   if (!frozen && (!complete || saved.generation_version !== BigInt(episodeGenerationVersion))) {
-    const telegram = yield* Telegram;
     const transcriber = yield* Transcriber;
     const titler = yield* EpisodeTitler;
-    const { notes, nearby } = yield* episodeAround(Number(head.message_id));
+    const recordings = yield* Effect.forEach(members, (job) => readRecording(job));
+    const { notes, nearby } = yield* episodeAround(Number(head.message_id), recordings);
     yield* (yield* NameAdditions).learn(notes);
-    const transcripts = yield* Effect.forEach(members, (job) =>
-      telegram
-        .post(Number(job.message_id))
-        .pipe(
-          Effect.flatMap((post) => transcriber.transcribe(post, Number(job.audio_index), nearby)),
-        ),
+    const transcripts = yield* Effect.forEach(recordings, ({ post, audioIndex, archive }) =>
+      transcriber.transcribe(post, audioIndex, nearby, archive?.audio),
     );
     const voices = members.map((job, index) => ({
       start: job.episode_offset!,
