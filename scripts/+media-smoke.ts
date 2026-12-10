@@ -305,10 +305,19 @@ try {
   const episode = await Effect.runPromise(
     Effect.gen(function* () {
       return yield* (yield* Media).renderEpisode(
-        [voice(13), voice(14, ["https://cdn4.cdn-telegram.org/red"]), voice(15)].map((post) => ({
-          post,
-          audioIndex: 0,
-        })),
+        [
+          {
+            post: { ...voice(13), audio: ["https://cdn4.telesco.pe/deleted"] },
+            audioIndex: 0,
+            archive: { audio, images: [] },
+          },
+          {
+            post: voice(14, ["https://cdn4.cdn-telegram.org/deleted"]),
+            audioIndex: 0,
+            archive: { audio, images: [red] },
+          },
+          { post: voice(15), audioIndex: 0 },
+        ],
         5,
         "episode",
       );

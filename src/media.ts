@@ -231,9 +231,10 @@ export class Media extends Context.Service<
         const fps = 30;
         // Attached photos fill the frame; otherwise each post rotates through the backgrounds.
         const card = yield* postCard.render(post, audioIndex, directory, position);
-        const pictures = yield* preparePhotos(recording, directory);
+        const photos = yield* preparePhotos(recording, directory);
+        const pictures = photos.length ? photos : [background];
         const frames: string[] = [];
-        for (const [index, input] of (pictures.length ? pictures : [background]).entries()) {
+        for (const [index, input] of pictures.entries()) {
           const frame = join(directory, `frame-${index}.png`);
           frames.push(local(frame));
           yield* execute(config.ffmpeg, [
@@ -252,7 +253,7 @@ export class Media extends Context.Service<
             "-filter_complex",
             "[0:v]scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos," +
               "crop=1920:1080:(iw-ow)/2:(ih-oh)/2," +
-              `setsar=1,${pictures.length ? "eq=saturation=0.94," : ""}format=rgba[photo];` +
+              `setsar=1,${photos.length ? "eq=saturation=0.94," : ""}format=rgba[photo];` +
               `[photo][1:v]overlay=0:840:format=auto[branded];` +
               `[branded][2:v]overlay=${card.x}:${card.y}:format=auto,format=rgb24[frame]`,
             "-map",
