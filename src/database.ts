@@ -173,7 +173,20 @@ export const savePosts = Effect.fn("Store.savePosts")(function* (
     const frontier = row === undefined ? undefined : Schema.decodeUnknownSync(Position)(row);
     let inserted = 0;
     for (const post of posts) {
-      inserted += await insertPostRecordings(tx, channel, post, frontier, now, origin, catchup?.id);
+      const recordings = await insertPostRecordings(
+        tx,
+        channel,
+        post,
+        frontier,
+        now,
+        origin,
+        catchup?.id,
+      );
+      inserted += recordings;
+      if (cursor !== undefined && recordings > 0) {
+        await tx.query`INSERT INTO live_posts(channel, message_id, snapshot)
+          VALUES (${channel}, ${post.id}, ${JSON.stringify(post)}) ON CONFLICT DO NOTHING`.run();
+      }
     }
     if (cursor !== undefined) {
       // A new channel publishes episodes from its first live poll on.

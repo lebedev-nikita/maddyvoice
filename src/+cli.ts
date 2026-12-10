@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Cause, Console, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Cause, Console, DateTime, Effect, Layer, Option, Queue, Schedule, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { mkdir } from "node:fs/promises";
 import { AppError, attempt, json, Settings } from "./core.ts";
 import { getCursor, listJobs, Store, withWorkerLock } from "./database.ts";
+import { formEpisodes } from "./episode-queue.ts";
 import { previewEpisode } from "./episode-preview.ts";
 import { EpisodeTitler } from "./episode-title.ts";
 import { Media } from "./media.ts";
@@ -18,11 +19,12 @@ import {
   importHistory,
   importCatchup,
   drainQueue,
-  poll,
   previewPost,
+  publishReadyQueue,
   resolveJob,
   retryJob,
   scanAndPublish,
+  scanLive,
 } from "./worker.ts";
 import { authorizeYouTube, YouTube } from "./youtube.ts";
 import { Topics } from "./topic.ts";
@@ -99,10 +101,21 @@ const run = Command.make(
                   ),
                 ),
               );
+            // One pending cycle is enough while a render or an upload is in progress.
+            const publish = yield* Queue.sliding<void>(1);
+            const ingest = Effect.gen(function* () {
+              yield* scanLive();
+              yield* formEpisodes(yield* DateTime.now);
+              yield* Queue.offer(publish, undefined);
+            });
             yield* Effect.all(
               [
-                watched("publication", scanAndPublish(limit, test)).pipe(
+                watched("Telegram scan", ingest).pipe(
                   Effect.repeat(Schedule.spaced(`${settings.pollSeconds} seconds`)),
+                ),
+                Queue.take(publish).pipe(
+                  Effect.andThen(watched("publication", publishReadyQueue(limit, test))),
+                  Effect.forever,
                 ),
                 watched("title", drainTitles(1)).pipe(Effect.repeat(Schedule.spaced("5 minutes"))),
               ],
@@ -126,8 +139,8 @@ const run = Command.make(
   Command.withDescription("Poll continuously and publish queued audio; --once performs one cycle"),
 );
 
-const scan = Command.make("scan", {}, () => app(withWorkerLock(poll()))).pipe(
-  Command.withDescription("Check new posts and queue recordings without uploading"),
+const scan = Command.make("scan", {}, () => app(withWorkerLock(scanLive()))).pipe(
+  Command.withDescription("Check new posts and archive recordings locally without uploading"),
 );
 
 const history = Command.make(

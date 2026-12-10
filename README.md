@@ -3,8 +3,12 @@
 Publishes new voice messages from [Maddyson's Telegram channel](https://t.me/maddysontg)
 to a dedicated YouTube channel. Runs locally with Bun, Effect, BoxDB and FFmpeg.
 
-The first scan records the current end of the feed. Subsequent scans queue only
-new recordings. Historical imports are explicit and do not move that boundary.
+The first scan records the current end of the feed. Subsequent scans queue new
+recordings and save their audio under `data/voices/` as soon as they see them.
+Polling continues during rendering and uploading. A post that disappears after
+its voice was saved can still be published. Its video card refreshes reactions
+and views at render time when the post is available and uses the saved snapshot
+otherwise. Historical imports are explicit and do not move the live boundary.
 Forwarded messages, music uploads and videos are excluded. Voice messages
 are merged into [episodes](#episodes); each becomes a 1080p30 H.264/AAC MP4 in
 which a voice shows its attached photos as a slideshow, or one of twelve bundled

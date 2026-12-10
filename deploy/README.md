@@ -21,16 +21,16 @@ the Pi for retitling the single videos published before episodes.
 The worker runs TypeScript source directly with the pinned Bun in
 `/opt/maddyvoice/bin/bun`; the `dist` build is not used by the services.
 
-| Location                                  | Purpose                                                |
-| ----------------------------------------- | ------------------------------------------------------ |
-| `/opt/maddyvoice`                         | Application source, dependencies and pinned ARM64 Bun  |
-| `/etc/maddyvoice.env`                     | Runtime settings, mode `0640`, owner `root:maddyvoice` |
-| `/etc/maddyvoice-topics.env`              | Topic service's proxy key and Telegram profile         |
-| `/var/lib/maddyvoice`                     | Private BoxDB state, authorization and rendered videos |
-| `/var/lib/maddyvoice-topics`              | Private topic service state                            |
-| `/etc/systemd/system/maddyvoice*.service` | Installed copies of both service units                 |
-| `/opt/ffmpeg`                             | Static ARM64 FFmpeg 9.0 build used by the publisher    |
-| `/usr/bin/chromium`                       | Debian Chromium that renders the video's post card     |
+| Location                                  | Purpose                                                              |
+| ----------------------------------------- | -------------------------------------------------------------------- |
+| `/opt/maddyvoice`                         | Application source, dependencies and pinned ARM64 Bun                |
+| `/etc/maddyvoice.env`                     | Runtime settings, mode `0640`, owner `root:maddyvoice`               |
+| `/etc/maddyvoice-topics.env`              | Topic service's proxy key and Telegram profile                       |
+| `/var/lib/maddyvoice`                     | Private BoxDB state, authorization, source audio and rendered videos |
+| `/var/lib/maddyvoice-topics`              | Private topic service state                                          |
+| `/etc/systemd/system/maddyvoice*.service` | Installed copies of both service units                               |
+| `/opt/ffmpeg`                             | Static ARM64 FFmpeg 9.0 build used by the publisher                  |
+| `/usr/bin/chromium`                       | Debian Chromium that renders the video's post card                   |
 
 Data stays on the system disk's ext4 filesystem. The external exFAT media disk
 is not used for database files or credentials. The service runs under its own
@@ -316,7 +316,8 @@ If Google authorization is revoked, authorize the same channel from the Mac,
 transfer only the new `youtube-auth.json` securely to the Pi, restore its owner
 and mode `0600`, and restart the service. Do not expose its contents in logs.
 
-Videos remain in `/var/lib/maddyvoice/videos`; check free space periodically.
+Source audio remains in `/var/lib/maddyvoice/voices` and rendered videos in
+`/var/lib/maddyvoice/videos`. Check free space periodically.
 Resource settings are declared in the service units. Memory limits require
 kernel cgroup support; do not treat the declared values as a verified hard cap
 on this Pi.

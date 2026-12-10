@@ -3,7 +3,11 @@ import type { Post } from "./telegram.ts";
 /** Silence between voices that ends an episode. */
 export const episodeGapMs = 6 * 3600_000;
 
-export type Recording = { readonly post: Post; readonly audioIndex: number };
+export type Recording = {
+  readonly post: Post;
+  readonly audioIndex: number;
+  readonly archive?: { readonly audio: string; readonly images: readonly string[] };
+};
 
 const time = (post: Post) => Date.parse(post.date);
 

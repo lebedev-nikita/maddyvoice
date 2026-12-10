@@ -16,13 +16,15 @@ export type EpisodeCalls = {
 /** Deterministic stand-ins for transcription and the model-backed episode metadata. */
 export function episodeFakes(
   calls: EpisodeCalls = { transcripts: [], titles: 0, nearby: [], learned: [] },
+  archivedAudio?: string[],
 ) {
   return Layer.mergeAll(
     Layer.succeed(
       Transcriber,
       Transcriber.of({
-        transcribe: (post, audioIndex, nearby = []) =>
+        transcribe: (post, audioIndex, nearby = [], audio) =>
           Effect.sync(() => {
+            if (audio) archivedAudio?.push(audio);
             calls.transcripts.push(`${post.id}-${audioIndex}`);
             calls.nearby.push([...nearby]);
             return `Рассказ из голосового ${post.id}.`;
