@@ -95,3 +95,52 @@ it("counts malformed drafts as attempts and reviews only a structurally valid ti
   expect(calls).toBe(2);
   expect(reviews).toBe(1);
 });
+
+it("accepts context quotes for unnamed proper nouns but still requires transcript evidence", () => {
+  const speech = "Ну вот, подвожу итоги ивента, было круто, спасибо всем участникам.";
+  const context = [
+    {
+      kind: "voice" as const,
+      publishedAt: "2026-12-10T12:00:00.000Z",
+      text: "Сегодня стартует наш ивент NASRAL, три дня будем играть.",
+    },
+  ];
+  const prompt = reviewPrompt(
+    speech,
+    "Мэддисон подводит итоги ивента NASRAL",
+    [],
+    context,
+    "2026-12-12T18:00:00.000Z",
+  );
+  expect(prompt).toContain("только для уточнения имён собственных");
+  expect(JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1))).toEqual({
+    publishedAt: "2026-12-12T18:00:00.000Z",
+    transcript: speech,
+    context,
+    topic: "Мэддисон подводит итоги ивента NASRAL",
+  });
+  const supportedWithContext: TopicReview = {
+    supported: true,
+    claims: [
+      { claim: "Мэддисон подводит итоги ивента", quote: "подвожу итоги ивента, было круто" },
+      { claim: "Ивент называется NASRAL", quote: "стартует наш ивент NASRAL" },
+    ],
+    reason: "Итоги подтверждены речью, название ивента однозначно следует из контекста.",
+  };
+  expect(validateReview(supportedWithContext, speech, context)).toEqual(supportedWithContext);
+  const contextOnly: TopicReview = {
+    supported: true,
+    claims: [{ claim: "Ивент NASRAL длится три дня", quote: "стартует наш ивент NASRAL" }],
+    reason: "Взято только из контекста.",
+  };
+  expect(() => validateReview(contextOnly, speech, context)).toThrow("from transcript");
+  const fabricated: TopicReview = {
+    supported: true,
+    claims: [
+      { claim: "Мэддисон подводит итоги ивента", quote: "подвожу итоги ивента, было круто" },
+      { claim: "Ивент называется Другой", quote: "выдуманная цитата" },
+    ],
+    reason: "Нет в источниках.",
+  };
+  expect(() => validateReview(fabricated, speech, context)).toThrow("absent");
+});

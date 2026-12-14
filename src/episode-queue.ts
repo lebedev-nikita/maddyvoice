@@ -2,8 +2,13 @@ import { DateTime, Effect, Schema } from "effect";
 import { AppError, attempt, Settings } from "./core.ts";
 import { listJobs, Store, type Job } from "./database.ts";
 import { episodeGapMs } from "./episode.ts";
-import { episodeAround } from "./episode-preview.ts";
-import { chapterLines, EpisodeTitler } from "./episode-title.ts";
+import { episodeAround, postContext } from "./episode-preview.ts";
+import {
+  chapterLines,
+  EpisodeTitler,
+  priorVoiceContextLimit,
+  type TitleContextItem,
+} from "./episode-title.ts";
 import { Media } from "./media.ts";
 import { NameAdditions } from "./name-additions.ts";
 import { quotePosition, ThumbnailQuotes } from "./thumbnail-quote.ts";
@@ -13,7 +18,7 @@ import { readRecording } from "./voice-archive.ts";
 import type { EpisodeDescription } from "./youtube.ts";
 
 /** Bump to regenerate the saved title, chapters, quote and tags of unpublished episodes. */
-const episodeGenerationVersion = 2;
+const episodeGenerationVersion = 3;
 
 /** The first recording of an episode carries its upload and stands for it in the queue. */
 export const episodeHead = (job: Job) => job.episode_id === job.id;
@@ -178,11 +183,27 @@ export const episodeMetadata = Effect.fn("episodeMetadata")(function* (head: Job
     const transcripts = yield* Effect.forEach(recordings, ({ post, audioIndex, archive }) =>
       transcriber.transcribe(post, audioIndex, nearby, archive?.audio),
     );
+    const priorJobs = (yield* listJobs())
+      .filter(
+        (job) =>
+          job.episode_id !== head.id &&
+          (job.message_id < head.message_id ||
+            (job.message_id === head.message_id && job.audio_index < head.audio_index)),
+      )
+      .slice(-priorVoiceContextLimit);
+    const priorVoices: TitleContextItem[] = [];
+    for (const job of priorJobs) {
+      const text = yield* transcriber.readSaved(Number(job.message_id), Number(job.audio_index));
+      if (text?.trim())
+        priorVoices.push({ kind: "voice", publishedAt: job.published_at, text: text.trim() });
+    }
+    const context = [...priorVoices, ...postContext(notes, recordings)];
     const voices = members.map((job, index) => ({
       start: job.episode_offset!,
+      publishedAt: job.published_at,
       transcript: transcripts[index]!,
     }));
-    const { topic, title, chapters } = yield* titler.title(voices);
+    const { topic, title, chapters } = yield* titler.title(voices, context);
     const speech = transcripts.join("\n\n");
     const thumbnailQuote = yield* (yield* ThumbnailQuotes).generate(speech);
     const quoted = quotePosition(transcripts, thumbnailQuote);

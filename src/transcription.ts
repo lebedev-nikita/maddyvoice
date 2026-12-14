@@ -6,7 +6,14 @@ import { AppError, attempt, Paths, safeMessage, Settings } from "./core.ts";
 import { Store } from "./database.ts";
 import { downloadMedia } from "./media.ts";
 import { NameAdditions } from "./name-additions.ts";
-import { autocorrect, findTriggers, keywordsFor, NameChecker, readNames } from "./names.ts";
+import {
+  autocorrect,
+  findTriggers,
+  keywordsFor,
+  NameChecker,
+  readNames,
+  type NameEntry,
+} from "./names.ts";
 import type { Post } from "./telegram.ts";
 
 // The transcription endpoint accepts files up to 25 MB.
@@ -126,6 +133,8 @@ export class Transcriber extends Context.Service<
       nearby?: readonly string[],
       archivedAudio?: string,
     ): Effect.Effect<string, AppError>;
+    /** Read an already-saved transcript with current name corrections, without calling OpenAI. */
+    readSaved(messageId: number, audioIndex: number): Effect.Effect<string | undefined, AppError>;
   }
 >()("maddyvoice/Transcriber") {
   static readonly layer = Layer.effect(
@@ -208,6 +217,22 @@ export class Transcriber extends Context.Service<
       }, Effect.scoped);
       // Verdicts on common words that may be names are kept with the transcript, so the
       // model is asked once per word occurrence.
+      const correct = Effect.fn("Transcriber.correct")(function* (
+        id: string,
+        heard: string,
+        names: readonly NameEntry[],
+      ) {
+        const triggers = findTriggers(heard, names);
+        const known = yield* store.verdicts(id, model);
+        const unknown = triggers.filter((trigger) => !(trigger.key in known));
+        const fresh = Object.fromEntries(yield* checker.judge(unknown));
+        if (unknown.length) yield* store.saveVerdicts(id, model, fresh);
+        const verdicts = { ...known, ...fresh };
+        const confirmed = new Set(
+          triggers.filter((trigger) => verdicts[trigger.key]).map((trigger) => trigger.key),
+        );
+        return autocorrect(heard, names, confirmed);
+      });
       const transcribe = Effect.fn("Transcriber.transcribe")(function* (
         post: Post,
         audioIndex: number,
@@ -224,18 +249,19 @@ export class Transcriber extends Context.Service<
           keywordsFor(names, nearby, added),
           archivedAudio,
         );
-        const triggers = findTriggers(heard, names);
-        const known = yield* store.verdicts(id, model);
-        const unknown = triggers.filter((trigger) => !(trigger.key in known));
-        const fresh = Object.fromEntries(yield* checker.judge(unknown));
-        if (unknown.length) yield* store.saveVerdicts(id, model, fresh);
-        const verdicts = { ...known, ...fresh };
-        const confirmed = new Set(
-          triggers.filter((trigger) => verdicts[trigger.key]).map((trigger) => trigger.key),
-        );
-        return autocorrect(heard, names, confirmed);
+        return yield* correct(id, heard, names);
       });
-      return Transcriber.of({ transcribe });
+      const readSaved = Effect.fn("Transcriber.readSaved")(function* (
+        messageId: number,
+        audioIndex: number,
+      ) {
+        const id = `${config.channel}-${messageId}-${audioIndex}`;
+        const heard = yield* store.read(id, model);
+        if (heard === undefined) return undefined;
+        const names = yield* readNames(Paths.names);
+        return yield* correct(id, heard, names);
+      });
+      return Transcriber.of({ transcribe, readSaved });
     }),
   );
 }

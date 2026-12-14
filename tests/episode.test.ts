@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Effect, Layer } from "effect";
 import { groupEpisodes, type Recording } from "../src/episode.ts";
-import { episodeAround } from "../src/episode-preview.ts";
+import { episodeAround, postContext } from "../src/episode-preview.ts";
 import { Telegram, type Post } from "../src/telegram.ts";
 
 const hour = 3600_000;
@@ -109,5 +109,26 @@ describe("episode lookup", () => {
 
   it("refuses posts that are not original voices", async () => {
     await expect(around(6)).rejects.toThrow("is not an original voice message");
+  });
+
+  it("loads requested prior recordings before the episode and builds post context", async () => {
+    const history: Post[] = [
+      post(1, -50, "voice"),
+      { ...post(2, -40, "voice"), forwarded: true },
+      post(3, -30, "voice"),
+      post(4, -20, "text"),
+      post(5, -10, "voice"),
+      { ...post(6, -1, "text"), text: "Пост перед голосовым" },
+      { ...post(7, 0, "voice"), text: "Подпись к голосовому" },
+    ];
+    const result = await Effect.runPromise(
+      episodeAround(7, undefined, 2).pipe(Effect.provide(telegram(history))),
+    );
+    expect(ids(result.episode)).toEqual([7]);
+    expect(ids(result.prior)).toEqual([3, 5]);
+    expect(postContext(result.notes, result.episode)).toEqual([
+      { kind: "post", publishedAt: history[5]!.date, text: "Пост перед голосовым" },
+      { kind: "post", publishedAt: history[6]!.date, text: "Подпись к голосовому" },
+    ]);
   });
 });

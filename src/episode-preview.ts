@@ -1,12 +1,43 @@
 import { DateTime, Effect } from "effect";
 import { AppError, json } from "./core.ts";
 import { episodeGapMs, groupEpisodes, type Recording } from "./episode.ts";
-import { chapterLines, EpisodeTitler } from "./episode-title.ts";
+import {
+  chapterLines,
+  EpisodeTitler,
+  priorVoiceContextLimit,
+  type TitleContextItem,
+} from "./episode-title.ts";
 import { Media } from "./media.ts";
 import { Telegram, type Post } from "./telegram.ts";
 import { Transcriber } from "./transcription.ts";
 
 const time = (post: Post) => Date.parse(post.date);
+const maxPriorPages = 20;
+
+function priorRecordings(feed: readonly Post[], first: Recording): Recording[] {
+  const result: Recording[] = [];
+  for (const post of feed) {
+    if (post.forwarded || post.id > first.post.id) continue;
+    for (let audioIndex = 0; audioIndex < post.audio.length; audioIndex++) {
+      if (post.id === first.post.id && audioIndex >= first.audioIndex) continue;
+      result.push({ post, audioIndex });
+    }
+  }
+  return result;
+}
+
+/** Author's nearby text posts and any non-empty captions attached to the episode's voices. */
+export function postContext(
+  notes: readonly Post[],
+  recordings: readonly Recording[],
+): TitleContextItem[] {
+  const byId = new Map<number, Post>();
+  for (const note of notes) if (note.text.trim()) byId.set(note.id, note);
+  for (const { post } of recordings) if (post.text.trim()) byId.set(post.id, post);
+  return [...byId.values()]
+    .sort((a, b) => a.id - b.id)
+    .map((post) => ({ kind: "post", publishedAt: post.date, text: post.text.trim() }));
+}
 
 /** The episode containing a voice among the posts read so far, with the edges of both. */
 function episodeOf(posts: Iterable<Post>, messageId: number, knownEpisode?: readonly Recording[]) {
@@ -32,11 +63,12 @@ function episodeOf(posts: Iterable<Post>, messageId: number, knownEpisode?: read
  * The episode containing a voice. Reads the feed outwards from the voice until a full gap
  * without voices lies on both sides; `complete` is false while later voices may still join.
  * `notes` are the author's text posts within half a gap of the episode's voices, `nearby`
- * their texts.
+ * their texts, and `prior` up to `priorLimit` earlier recordings when requested.
  */
 export const episodeAround = Effect.fn("episodeAround")(function* (
   messageId: number,
   knownEpisode?: readonly Recording[],
+  priorLimit = 0,
 ) {
   const telegram = yield* Telegram;
   const newest = Math.max(...(yield* telegram.page()).posts.map((post) => post.id));
@@ -64,6 +96,22 @@ export const episodeAround = Effect.fn("episodeAround")(function* (
       cursor = page.lowest;
     }
   });
+  const loadPrior = Effect.fn("episodeAround.loadPrior")(function* (
+    firstRecording: Recording,
+    initialFeed: readonly Post[],
+    initialOldest: Post,
+  ) {
+    if (priorLimit <= 0) return [] as readonly Recording[];
+    let oldestLoaded = initialOldest;
+    let prior = priorRecordings(initialFeed, firstRecording);
+    for (let pages = 0; !start && prior.length < priorLimit && pages < maxPriorPages; pages++) {
+      if (!(yield* load(oldestLoaded.id)).fresh) break;
+      const updated = [...posts.values()].sort((a, b) => a.id - b.id);
+      oldestLoaded = updated[0] ?? oldestLoaded;
+      prior = priorRecordings(updated, firstRecording);
+    }
+    return prior.slice(-priorLimit);
+  });
   yield* load(messageId + 1);
   let ahead = messageId;
   for (let pages = 0; pages < 100; pages++) {
@@ -78,6 +126,7 @@ export const episodeAround = Effect.fn("episodeAround")(function* (
       ahead = Math.min(Math.max(ahead, latest.id) + 21, newest + 1);
       yield* loadDownTo(ahead, latest.id);
     } else {
+      const prior = yield* loadPrior(episode[0]!, feed, oldest);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const notes = feed.filter(
         (post) =>
@@ -89,6 +138,7 @@ export const episodeAround = Effect.fn("episodeAround")(function* (
       );
       return {
         episode,
+        prior,
         notes,
         nearby: notes.map((post) => post.text),
         complete: latest.id < newest || now - last >= episodeGapMs,
@@ -102,19 +152,31 @@ export const previewEpisode = Effect.fn("previewEpisode")(function* (messageId: 
   const media = yield* Media;
   const transcriber = yield* Transcriber;
   const titler = yield* EpisodeTitler;
-  const { episode, nearby, complete } = yield* episodeAround(messageId);
+  const { episode, prior, notes, nearby, complete } = yield* episodeAround(
+    messageId,
+    undefined,
+    priorVoiceContextLimit,
+  );
   const transcripts = yield* Effect.forEach(episode, (recording) =>
     transcriber.transcribe(recording.post, recording.audioIndex, nearby),
   );
+  const priorVoices: TitleContextItem[] = [];
+  for (const recording of prior) {
+    const text = yield* transcriber.readSaved(recording.post.id, recording.audioIndex);
+    if (text?.trim())
+      priorVoices.push({ kind: "voice", publishedAt: recording.post.date, text: text.trim() });
+  }
+  const context = [...priorVoices, ...postContext(notes, episode)];
   const first = episode[0]!.post;
   // Published episodes will take the scene from their own number; until then the first
   // voice stands in for it.
   const result = yield* media.renderEpisode(episode, first.id, `preview-episode-${first.id}`);
   const voices = transcripts.map((transcript, index) => ({
     start: result.starts[index]!,
+    publishedAt: episode[index]!.post.date,
     transcript,
   }));
-  const { title, chapters } = yield* titler.title(voices);
+  const { title, chapters } = yield* titler.title(voices, context);
   console.log(
     json({
       path: result.path,

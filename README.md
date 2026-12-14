@@ -72,7 +72,11 @@ Before uploading, the worker transcribes every voice, writes the title, YouTube
 chapters, thumbnail quote and tags, and keeps all of it in BoxDB. The title names
 the main topic of the episode by its proper names where the speech gives them (a
 nick, game, platform or event rather than "a streamer" or "the event"), since
-they are what YouTube recommends by. Names viewers search for most
+they are what YouTube recommends by. When the speech refers to a subject with a
+generic word (such as "the event" or "that game"), the titler and reviewer also
+receive up to ten recent saved prior voice transcripts and Maddyson's nearby text
+posts so they can name it unambiguously without importing unrelated topics from
+earlier recordings. Names viewers search for most
 (`titleAnchors` in [src/title-style.ts](src/title-style.ts): NASRAL, GTA 6) go
 into the title whenever the speech ties them to its main topic, however few words
 they get. It follows the same style rules as single-voice titles
