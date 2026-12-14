@@ -5,7 +5,10 @@ import {
   chapterTime,
   EpisodeTitler,
   episodeTitlePrompt,
+  normalizeTitleContext,
+  priorVoiceContextLimit,
   validateEpisodeDraft,
+  type TitleContextItem,
 } from "../src/episode-title.ts";
 import { ModelProxy, type ModelRequest } from "../src/model.ts";
 
@@ -114,5 +117,94 @@ describe("episode title and chapters", () => {
       })),
     });
     expect(requests).toHaveLength(4);
+  });
+
+  it("caps prior voice context at ten most recent entries and bounds total length", () => {
+    const many: TitleContextItem[] = [
+      ...Array.from({ length: 13 }, (_, index) => ({
+        kind: "voice" as const,
+        publishedAt: `2026-12-${String(index + 1).padStart(2, "0")}T10:00:00.000Z`,
+        text: `Голосовое ${index + 1}`,
+      })),
+      { kind: "post", publishedAt: "2026-12-14T09:00:00.000Z", text: "   " },
+      { kind: "post", publishedAt: "2026-12-14T10:00:00.000Z", text: " Пост рядом " },
+    ];
+    const normalized = normalizeTitleContext(many);
+    expect(normalized.filter((item) => item.kind === "voice")).toHaveLength(priorVoiceContextLimit);
+    expect(normalized[0]!.text).toBe("Голосовое 4");
+    expect(normalized.at(-2)!.text).toBe("Голосовое 13");
+    expect(normalized.at(-1)).toEqual({
+      kind: "post",
+      publishedAt: "2026-12-14T10:00:00.000Z",
+      text: "Пост рядом",
+    });
+
+    const huge: TitleContextItem[] = [
+      { kind: "voice", text: "а".repeat(25_000) },
+      { kind: "voice", text: "б".repeat(25_000) },
+      { kind: "post", text: "Короткий пост рядом" },
+    ];
+    expect(normalizeTitleContext(huge).map((item) => item.text[0])).toEqual(["б", "К"]);
+  });
+
+  it("passes broader context to generator and reviewer so unnamed subjects can be named", async () => {
+    const context: TitleContextItem[] = [
+      {
+        kind: "voice",
+        publishedAt: "2026-12-10T14:00:00.000Z",
+        text: "Стартует наш ивент NASRAL, будет жёстко.",
+      },
+      {
+        kind: "post",
+        publishedAt: "2026-12-12T17:50:00.000Z",
+        text: "Щас запишу итоги.",
+      },
+    ];
+    const current = [
+      {
+        start: 0,
+        publishedAt: "2026-12-12T18:00:00.000Z",
+        transcript: "Короче, подвожу итоги ивента, всё прошло отлично.",
+      },
+    ];
+    const prompt = episodeTitlePrompt(current, context);
+    // An anchor only in prior context must not trigger the speech-anchor rule.
+    expect(prompt).not.toContain("Речь упоминает NASRAL");
+    expect(prompt).toContain("только для голосовых текущего выпуска");
+    const payload = JSON.parse(prompt.split("\n").at(-1)!);
+    expect(payload.context).toEqual(context);
+    expect(payload.voices[0].publishedAt).toBe("2026-12-12T18:00:00.000Z");
+
+    const requests: ModelRequest[] = [];
+    const proxy = Layer.succeed(
+      ModelProxy,
+      ModelProxy.of({
+        model: "test",
+        json: (request) => {
+          requests.push(request);
+          if (request.prompt.startsWith("Ниже расшифровки"))
+            return Effect.succeed({
+              topic: "подводит итоги ивента NASRAL",
+              chapters: ["Итоги ивента NASRAL"],
+            });
+          return Effect.succeed({
+            supported: true,
+            claims: [
+              { claim: "Мэддисон подводит итоги ивента", quote: "подвожу итоги ивента" },
+              { claim: "Ивент называется NASRAL", quote: "наш ивент NASRAL" },
+            ],
+            reason: "Итоги есть в речи, название ивента подтверждается предыдущим голосовым.",
+          });
+        },
+      }),
+    );
+    const result = await Effect.runPromise(
+      EpisodeTitler.use((titler) => titler.title(current, context)).pipe(
+        Effect.provide(EpisodeTitler.layer.pipe(Layer.provide(proxy))),
+      ),
+    );
+    expect(result.title).toBe("Мэддисон подводит итоги ивента NASRAL");
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(requests[1]!.prompt.split("\n").at(-1)!).context).toEqual(context);
   });
 });

@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect";
-import { EpisodeTitler } from "../src/episode-title.ts";
+import { EpisodeTitler, type TitleContextItem } from "../src/episode-title.ts";
 import { NameAdditions } from "../src/name-additions.ts";
 import { ThumbnailQuotes } from "../src/thumbnail-quote.ts";
 import { Transcriber } from "../src/transcription.ts";
@@ -9,6 +9,7 @@ import { VideoTagGenerator } from "../src/video-tags.ts";
 export type EpisodeCalls = {
   transcripts: string[];
   titles: number;
+  contexts?: (readonly TitleContextItem[])[];
   nearby: string[][];
   learned: number[][];
 };
@@ -18,6 +19,7 @@ export function episodeFakes(
   calls: EpisodeCalls = { transcripts: [], titles: 0, nearby: [], learned: [] },
   archivedAudio?: string[],
 ) {
+  const saved = new Map<string, string>();
   return Layer.mergeAll(
     Layer.succeed(
       Transcriber,
@@ -25,18 +27,24 @@ export function episodeFakes(
         transcribe: (post, audioIndex, nearby = [], audio) =>
           Effect.sync(() => {
             if (audio) archivedAudio?.push(audio);
-            calls.transcripts.push(`${post.id}-${audioIndex}`);
+            const key = `${post.id}-${audioIndex}`;
+            calls.transcripts.push(key);
             calls.nearby.push([...nearby]);
-            return `Рассказ из голосового ${post.id}.`;
+            const text = `Рассказ из голосового ${post.id}.`;
+            saved.set(key, text);
+            return text;
           }),
+        readSaved: (messageId, audioIndex) =>
+          Effect.sync(() => saved.get(`${messageId}-${audioIndex}`)),
       }),
     ),
     Layer.succeed(
       EpisodeTitler,
       EpisodeTitler.of({
-        title: (voices) =>
+        title: (voices, context = []) =>
           Effect.sync(() => {
             calls.titles++;
+            calls.contexts?.push(context);
             return {
               topic: "о голосовании за участников",
               title: "Мэддисон о голосовании за участников",

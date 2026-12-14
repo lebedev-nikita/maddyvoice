@@ -84,7 +84,7 @@ async function fixture(feed: Post[], archivedAudio?: string[], renderedVoices?: 
   await mkdir(join(dataDir, "thumbnails"));
   const info = await fingerprint(video);
   const client = new Client();
-  const calls: EpisodeCalls = { transcripts: [], titles: 0, nearby: [], learned: [] };
+  const calls: EpisodeCalls = { transcripts: [], titles: 0, contexts: [], nearby: [], learned: [] };
   const renders: { recordings: number[]; scene: number }[] = [];
   const singles: string[] = [];
   const thumbnails: ThumbnailRecording[] = [];
@@ -256,6 +256,9 @@ it("publishes recordings after the cutover as one episode once six hours of sile
   expect(f.calls.transcripts).toEqual(["11-0", "13-0", "14-0"]);
   // Names in the author's posts around the episode are hinted to the recogniser.
   expect(f.calls.nearby[0]).toEqual(["Пишу про Озона"]);
+  expect(f.calls.contexts).toEqual([
+    [{ kind: "post", publishedAt: feed[2]!.date, text: "Пишу про Озона" }],
+  ]);
   // Their names are added to the dictionary before the voices are transcribed.
   expect(f.calls.learned).toEqual([[12]]);
   expect(f.client.starts.map((start) => start.id)).toEqual(["maddysontg-11-0"]);
@@ -319,6 +322,16 @@ it("numbers consecutive episodes so they take different scenes", async () => {
     [[21], 2],
     [[22], 3],
   ]);
+  // Later episodes receive saved transcripts of earlier voices as title context without re-transcribing them.
+  expect(f.calls.contexts).toEqual([
+    [],
+    [{ kind: "voice", publishedAt: feed[0]!.date, text: "Рассказ из голосового 20." }],
+    [
+      { kind: "voice", publishedAt: feed[0]!.date, text: "Рассказ из голосового 20." },
+      { kind: "voice", publishedAt: feed[1]!.date, text: "Рассказ из голосового 21." },
+    ],
+  ]);
+  expect(f.calls.transcripts).toEqual(["20-0", "21-0", "22-0"]);
 });
 
 it("keeps paid transcripts and name verdicts in the worker's database", async () => {
@@ -339,17 +352,25 @@ it("keeps paid transcripts and name verdicts in the worker's database", async ()
         "4:давка:Давг": true,
       });
       // A saved transcript is read back and corrected without calling the recogniser.
+      const transcriberLayer = Transcriber.layer.pipe(
+        Layer.provide(NameChecker.layer.pipe(Layer.provide(proxy))),
+        Layer.provide(TranscriptStore.database),
+      );
       const transcript = yield* Transcriber.use((transcriber) =>
         transcriber.transcribe(feed[0]!, 0),
-      ).pipe(
-        Effect.provide(
-          Transcriber.layer.pipe(
-            Layer.provide(NameChecker.layer.pipe(Layer.provide(proxy))),
-            Layer.provide(TranscriptStore.database),
-          ),
-        ),
-      );
+      ).pipe(Effect.provide(transcriberLayer));
       expect(transcript).toBe("Сасавот прошёл игру");
+      // readSaved returns the corrected saved transcript and skips recordings without one.
+      expect(
+        yield* Transcriber.use((transcriber) => transcriber.readSaved(20, 0)).pipe(
+          Effect.provide(transcriberLayer),
+        ),
+      ).toBe("Сасавот прошёл игру");
+      expect(
+        yield* Transcriber.use((transcriber) => transcriber.readSaved(99, 0)).pipe(
+          Effect.provide(transcriberLayer),
+        ),
+      ).toBeUndefined();
       const { db } = yield* Store;
       const rows = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ text: Schema.String })))(
         yield* attempt("Read transcripts", async () => db.query`SELECT text FROM transcripts`),
