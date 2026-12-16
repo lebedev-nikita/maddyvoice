@@ -12,7 +12,7 @@ export interface ModelRequest {
   readonly webSearch?: boolean;
 }
 
-export const topicModel = Config.String("TOPIC_MODEL").pipe(Config.withDefault("gpt-6.1-sol"));
+export const topicModel = Config.String("TOPIC_MODEL").pipe(Config.withDefault("gpt-6.2-sol"));
 
 // Calls models through an OpenAI-compatible CLI proxy (CLIProxyAPI) with the Responses API.
 export class ModelProxy extends Context.Service<

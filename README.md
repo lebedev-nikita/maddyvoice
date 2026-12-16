@@ -280,7 +280,7 @@ bun run topics
 ```
 
 It calls the proxy's OpenAI-compatible Responses API through the `openai` SDK.
-`gpt-6-luna` filters comment noise; `gpt-6.1-sol` extracts nicknames, writes titles
+`gpt-6-luna` filters comment noise; `gpt-6.2-sol` extracts nicknames, writes titles
 and reviews them independently. Models are configured by the `TOPIC_*_MODEL`
 variables in [.env.example](.env.example). Requests use the proxy's Codex account
 limits. The transcript and selected comment bodies are sent to OpenAI; YouTube

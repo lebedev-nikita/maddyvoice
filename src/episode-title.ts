@@ -198,7 +198,7 @@ export class EpisodeTitler extends Context.Service<
     Effect.gen(function* () {
       const run = yield* isolatedModel;
       const reviewModel = yield* Config.String("TOPIC_REVIEW_MODEL").pipe(
-        Config.withDefault("gpt-6.1-sol"),
+        Config.withDefault("gpt-6.2-sol"),
       );
       const title = Effect.fn("EpisodeTitler.title")(function* (
         voices: readonly EpisodeVoice[],

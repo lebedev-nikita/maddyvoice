@@ -10,10 +10,10 @@ Group=maddyvoice
 WorkingDirectory=/var/lib/maddyvoice-topics
 Environment=HOME=/var/lib/maddyvoice-topics
 Environment=OPENAI_BASE_URL=http://127.0.0.1:8317/v1
-Environment=TOPIC_MODEL=gpt-6.1-sol
+Environment=TOPIC_MODEL=gpt-6.2-sol
 Environment=TOPIC_FILTER_MODEL=gpt-6-luna
-Environment=TOPIC_EXTRACT_MODEL=gpt-6.1-sol
-Environment=TOPIC_REVIEW_MODEL=gpt-6.1-sol
+Environment=TOPIC_EXTRACT_MODEL=gpt-6.2-sol
+Environment=TOPIC_REVIEW_MODEL=gpt-6.2-sol
 Environment=TG_PROFILE=personal
 Environment=TG_PATH=/opt/maddyvoice/bin/tg
 Environment=XDG_CONFIG_HOME=/home/pi/.config
