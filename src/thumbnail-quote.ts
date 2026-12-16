@@ -119,7 +119,7 @@ export class ThumbnailQuotes extends Context.Service<
       const model = yield* topicModel;
       const run = yield* isolatedModel;
       const reviewModel = yield* Config.String("TOPIC_REVIEW_MODEL").pipe(
-        Config.withDefault("gpt-6.1-sol"),
+        Config.withDefault("gpt-6.2-sol"),
       );
       const generate = Effect.fn("ThumbnailQuotes.generate")(function* (transcript: string) {
         return yield* reviewedThumbnailQuote(

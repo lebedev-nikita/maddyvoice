@@ -286,13 +286,13 @@ export class CommentTopics extends Context.Service<
       const model = yield* topicModel;
       const run = yield* isolatedModel;
       const extractModel = yield* Config.String("TOPIC_EXTRACT_MODEL").pipe(
-        Config.withDefault("gpt-6.1-sol"),
+        Config.withDefault("gpt-6.2-sol"),
       );
       const filterModel = yield* Config.String("TOPIC_FILTER_MODEL").pipe(
         Config.withDefault("gpt-6-luna"),
       );
       const reviewModel = yield* Config.String("TOPIC_REVIEW_MODEL").pipe(
-        Config.withDefault("gpt-6.1-sol"),
+        Config.withDefault("gpt-6.2-sol"),
       );
       const filter = Effect.fn("CommentTopics.filter")(function* (
         transcript: string,

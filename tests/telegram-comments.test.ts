@@ -473,7 +473,7 @@ it("runs semantic checking in its own isolated model call and rejects fabricated
       modelLayer((request) => {
         requests.push(request);
         expect(request.webSearch).toBeFalsy();
-        expect(request.model).toBe("gpt-6.1-sol");
+        expect(request.model).toBe("gpt-6.2-sol");
         expect(request.effort).toBe("medium");
         return {
           value: {
